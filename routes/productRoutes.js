@@ -41,7 +41,9 @@ router.get('/:category', checkCategory, asyncHandler(async (req, res) => {
       { description: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') }
     ];
   }
-  const products = await Product.find(query).populate('bank', 'name logo rating').sort({ createdAt: -1 });
+  const cursor = Product.find(query);
+  if (req.params.category !== 'insurance') cursor.populate('bank', 'name logo rating');
+  const products = await cursor.sort({ createdAt: -1 });
   res.json({ success: true, data: products });
 }));
 
