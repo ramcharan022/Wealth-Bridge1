@@ -17,6 +17,10 @@ const seedData = async () => {
     }
 
     // Clear existing data
+    if (process.env.NODE_ENV === 'production' || process.env.ALLOW_DESTRUCTIVE_SEED !== 'true') {
+      throw new Error('Demo reset disabled. Use a disposable local database and explicitly set ALLOW_DESTRUCTIVE_SEED=true.');
+    }
+    if (!process.env.DEMO_USER_PASSWORD || process.env.DEMO_USER_PASSWORD.length < 12) throw new Error('Set DEMO_USER_PASSWORD to at least 12 characters.');
     await Bank.deleteMany();
     await User.deleteMany();
     await LoanProduct.deleteMany();
@@ -32,7 +36,7 @@ const seedData = async () => {
       {
         name: 'John Doe',
         email: 'user@gmail.com',
-        password: 'user12345',
+        password: process.env.DEMO_USER_PASSWORD,
         role: 'user',
         isVerified: true,
         profile: {
