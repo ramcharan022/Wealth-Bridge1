@@ -23,7 +23,7 @@ app.disable('x-powered-by');
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+    if (!origin || allowedOrigins.includes(origin) || (process.env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1):517[3-9]$/.test(origin))) return callback(null, true);
     return callback(new Error('This origin is not allowed by the server.'));
   }
 }));
@@ -73,6 +73,11 @@ io.use(async (socket, next) => {
 io.on('connection', (socket) => {
   socket.join(`user:${socket.data.user._id}`);
   if (socket.data.user.role === 'admin') socket.join('admins');
+});
+
+app.get('/api/health', (_req, res) => {
+  const ready = require('mongoose').connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable' });
 });
 
 app.use('/api/auth', require('./routes/authRoutes'));
