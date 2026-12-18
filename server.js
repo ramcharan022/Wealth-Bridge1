@@ -75,6 +75,10 @@ io.on('connection', (socket) => {
   if (socket.data.user.role === 'admin') socket.join('admins');
 });
 
+if (process.env.ENABLE_API_DOCS === 'true') {
+  const swagger = require('swagger-ui-express');
+  app.use('/api/docs', helmet({contentSecurityPolicy:{directives:{defaultSrc:["'self'"],scriptSrc:["'self'"],styleSrc:["'self'","'unsafe-inline'"],imgSrc:["'self'",'data:']}}}), swagger.serve, swagger.setup(require('./openapi.json'), {swaggerOptions:{persistAuthorization:false}}));
+}
 app.get('/api/openapi.json', (_req, res) => res.json(require('./openapi.json')));
 
 app.get('/api/health', (_req, res) => {
