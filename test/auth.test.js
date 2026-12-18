@@ -8,6 +8,13 @@ process.env.JWT_SECRET = 'unit-test-secret-that-is-long-enough-for-jwt-signing';
 const { app } = require('../server');
 const { ActivityLog, Application, Notification, User } = require('../models');
 
+const RevokedSession = require('mongoose').model('RevokedSession');
+const { digest } = require('../utils/revokedSessions');
+const revoked = new Set();
+const originalExists = RevokedSession.exists;
+const originalUpdateOne = RevokedSession.updateOne;
+const originalUserFindOne = User.findOne;
+
 let server;
 let baseUrl;
 const originalFindById = User.findById;
@@ -31,12 +38,17 @@ const request = (path, token, options = {}) => fetch(`${baseUrl}${path}`, {
 });
 
 before(async () => {
+  RevokedSession.exists = async ({ digest }) => revoked.has(digest) ? { _id: 'revoked' } : null;
+  RevokedSession.updateOne = async ({ digest }) => { revoked.add(digest); return { acknowledged: true }; };
   server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
 });
 
 after(async () => {
+  RevokedSession.exists = originalExists;
+  RevokedSession.updateOne = originalUpdateOne;
+  User.findOne = originalUserFindOne;
   User.findById = originalFindById;
   Application.findById = originalApplicationFindById;
   Application.findOne = originalApplicationFindOne;
@@ -154,4 +166,38 @@ test('valid application status updates record history and notify the applicant',
   assert.equal(application.history[0].previousStatus, 'Submitted');
   assert.equal(String(application.history[0].adminId), 'admin-id');
   assert.equal(result.data.history[0].remarks, 'Checking documents.');
+});
+
+test('browser login sets HTTP-only cookie without exposing JWT and logout revokes it', async () => {
+  const user = { id: 'cookie-user', _id: 'cookie-user', name: 'Cookie User', email: 'cookie@gmail.com', role: 'user', status: 'active', comparePassword: async () => true };
+  User.findOne = () => ({ select: async () => user });
+  User.findById = () => ({ select: async () => user });
+  const headers = { 'X-WealthBridge-Request': '1', Origin: 'http://localhost:5173' };
+  const login = await request('/api/auth/login', null, {
+    method: 'POST', headers, body: JSON.stringify({ email: user.email, password: 'test-password' })
+  });
+  assert.equal(login.status, 200);
+  assert.equal((await login.json()).token, undefined);
+  const setCookie = login.headers.get('set-cookie');
+  assert.match(setCookie, /HttpOnly/i);
+  assert.match(setCookie, /SameSite=Strict/i);
+  const cookie = setCookie.split(';')[0];
+  const token = cookie.slice(cookie.indexOf('=') + 1);
+  assert.equal((await request('/api/auth/me', null, { headers: { Cookie: cookie } })).status, 200);
+  assert.equal((await request('/api/auth/admin-invitations', null, { method: 'POST', headers: { Cookie: cookie } })).status, 403);
+  assert.equal((await request('/api/auth/logout', null, { method: 'POST', headers: { Cookie: cookie } })).status, 403);
+  const logout = await request('/api/auth/logout', null, { method: 'POST', headers: { ...headers, Cookie: cookie } });
+  assert.equal(logout.status, 204);
+  assert.match(logout.headers.get('set-cookie'), /Expires=/i);
+  assert.equal(revoked.has(digest(token)), true);
+  assert.equal((await request('/api/auth/me', null, { headers: { Cookie: cookie } })).status, 401);
+  assert.equal((await request('/api/auth/me', token)).status, 401);
+});
+
+test('browser login without request verification header is rejected', async () => {
+  const response = await request('/api/auth/login', null, {
+    method: 'POST', headers: { Origin: 'http://localhost:5173' },
+    body: JSON.stringify({ email: 'cookie@gmail.com', password: 'test-password' })
+  });
+  assert.equal(response.status, 403);
 });
