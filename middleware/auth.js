@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const {readCookie,csrfGuard}=require('../utils/sessionCookie');
 const { User } = require('../models');
+const { isRevoked } = require('../utils/revokedSessions');
 
 const requireAuth = async (req, res, next) => {
   const authorization = req.get('authorization') || '';
@@ -13,6 +14,7 @@ const requireAuth = async (req, res, next) => {
 
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET, { issuer: 'wealthbridge', algorithms: ['HS256'] });
+    if (await isRevoked(token)) return res.status(401).json({ success: false, message: 'Session revoked.' });
     const user = await User.findById(payload.sub).select('_id name email role status');
     if (!user || user.status !== 'active') {
       return res.status(401).json({ success: false, message: 'Account is unavailable.' });
