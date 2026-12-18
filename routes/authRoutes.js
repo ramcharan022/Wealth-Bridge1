@@ -8,7 +8,10 @@ const recordActivity = require('../utils/audit');
 const asyncHandler = require('../utils/asyncHandler');
 const validateRequest = require('../utils/validateRequest');
 
+const { setSession, clearSession, csrfGuard } = require('../utils/sessionCookie');
 const router = express.Router();
+// Require verification for browser authentication requests; preserve non-browser API clients.
+router.use((req, res, next) => req.get('Origin') ? csrfGuard(req, res, next) : next());
 const emailRule = /^[^\s@]+@(gmail|admin)\.com$/i;
 const publicUserEmailRule = /^[^\s@]+@gmail\.com$/i;
 const issueToken = (user) => jwt.sign(
@@ -46,7 +49,9 @@ router.post('/register', [
     password: req.body.password,
     role: 'user'
   });
-  return res.status(201).json({ success: true, token: issueToken(user), user: publicUser(user) });
+  const token = issueToken(user);
+  if (req.get('X-WealthBridge-Request') === '1') setSession(res, token);
+  return res.status(201).json({ success: true, token, user: publicUser(user) });
 }));
 
 router.post('/register-admin', [
@@ -88,7 +93,9 @@ router.post('/register-admin', [
     role: 'admin',
     isVerified: true
   });
-  return res.status(201).json({ success: true, token: issueToken(user), user: publicUser(user) });
+  const token = issueToken(user);
+  if (req.get('X-WealthBridge-Request') === '1') setSession(res, token);
+  return res.status(201).json({ success: true, token, user: publicUser(user) });
 }));
 
 router.post('/login', [
@@ -111,8 +118,15 @@ router.post('/login', [
   if (user.role === 'admin') {
     await recordActivity(user, 'admin.login', 'user', user._id, { email: user.email });
   }
-  return res.json({ success: true, token: issueToken(user), user: publicUser(user) });
+  const token = issueToken(user);
+  if (req.get('X-WealthBridge-Request') === '1') setSession(res, token);
+  return res.json({ success: true, token, user: publicUser(user) });
 }));
+
+router.post('/logout', csrfGuard, (req, res) => {
+  clearSession(res);
+  return res.status(204).end();
+});
 
 router.get('/me', requireAuth, (req, res) => {
   res.json({ success: true, user: publicUser(req.user) });
