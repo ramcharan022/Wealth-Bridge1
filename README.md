@@ -20,3 +20,6 @@ For production, run `npm run build` and `npm start`; configure `CLIENT_ORIGIN`, 
 `Submitted → Documents Under Review → Bank Review → Approved → Disbursed`, with `Rejected` supported from the review stages. Each status change records the previous status, new status, administrator, timestamp, and remarks. Notifications are stored in MongoDB and delivered to the owner's Socket.IO room.
 
 The `npm run seed` command is intended for local demo data only; it clears existing collections before inserting sample products and a sample user. Do not run it against production data.
+
+## Production checks
+Use Node 20+, a remote MongoDB URI, NODE_ENV=production, a private JWT_SECRET, and CLIENT_ORIGIN set to the deployed origin. Build with `npm ci && npm --prefix frontend ci && npm run build`, then start with `npm start`. Health endpoint: `/api/health`. Set UPLOAD_DIRECTORY to a private persistent disk path. Demo reset requires ALLOW_DESTRUCTIVE_SEED=true and DEMO_USER_PASSWORD (12+ characters), and is blocked in production. Stop duplicate Vite processes before starting development.
