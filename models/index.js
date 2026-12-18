@@ -24,6 +24,7 @@ const userSchema = new Schema({
   role: { type: String, enum: ['user', 'admin'], default: 'user', immutable: true },
   status: { type: String, enum: ['active', 'inactive'], default: 'active' },
   isVerified: { type: Boolean, default: false },
+  sessionVersion: { type: Number, default: 0 },
   twoFactorEnabled: { type: Boolean, default: false },
   twoFactorSecret: { type: String, select: false },
   twoFactorPending: { type: String, select: false },
