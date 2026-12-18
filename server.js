@@ -75,6 +75,8 @@ io.on('connection', (socket) => {
   if (socket.data.user.role === 'admin') socket.join('admins');
 });
 
+app.get('/api/openapi.json', (_req, res) => res.json(require('./openapi.json')));
+
 app.get('/api/health', (_req, res) => {
   const ready = require('mongoose').connection.readyState === 1;
   res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable' });
