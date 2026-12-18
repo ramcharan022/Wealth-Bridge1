@@ -8,7 +8,8 @@ const recordActivity = require('../utils/audit');
 const asyncHandler = require('../utils/asyncHandler');
 const validateRequest = require('../utils/validateRequest');
 
-const { setSession, clearSession, csrfGuard } = require('../utils/sessionCookie');
+const { revoke, digest } = require('../utils/revokedSessions');
+const { readCookie, setSession, clearSession, csrfGuard } = require('../utils/sessionCookie');
 const router = express.Router();
 // Require verification for browser authentication requests; preserve non-browser API clients.
 router.use((req, res, next) => req.get('Origin') ? csrfGuard(req, res, next) : next());
@@ -17,7 +18,7 @@ const publicUserEmailRule = /^[^\s@]+@gmail\.com$/i;
 const issueToken = (user) => jwt.sign(
   { sub: user.id },
   process.env.JWT_SECRET,
-  { expiresIn: '12h', issuer: 'wealthbridge', algorithm: 'HS256' }
+  { expiresIn: '12h', issuer: 'wealthbridge', algorithm: 'HS256', jwtid: crypto.randomUUID() }
 );
 
 const publicUser = (user) => ({
@@ -51,7 +52,7 @@ router.post('/register', [
   });
   const token = issueToken(user);
   if (req.get('X-WealthBridge-Request') === '1') setSession(res, token);
-  return res.status(201).json({ success: true, token, user: publicUser(user) });
+  return res.status(201).json({ success: true, ...(req.get('X-WealthBridge-Request') === '1' ? {} : { token }), user: publicUser(user) });
 }));
 
 router.post('/register-admin', [
@@ -95,7 +96,7 @@ router.post('/register-admin', [
   });
   const token = issueToken(user);
   if (req.get('X-WealthBridge-Request') === '1') setSession(res, token);
-  return res.status(201).json({ success: true, token, user: publicUser(user) });
+  return res.status(201).json({ success: true, ...(req.get('X-WealthBridge-Request') === '1' ? {} : { token }), user: publicUser(user) });
 }));
 
 router.post('/login', [
@@ -120,13 +121,23 @@ router.post('/login', [
   }
   const token = issueToken(user);
   if (req.get('X-WealthBridge-Request') === '1') setSession(res, token);
-  return res.json({ success: true, token, user: publicUser(user) });
+  return res.json({ success: true, ...(req.get('X-WealthBridge-Request') === '1' ? {} : { token }), user: publicUser(user) });
 }));
 
-router.post('/logout', csrfGuard, (req, res) => {
+router.post('/logout', csrfGuard, asyncHandler(async (req, res) => {
+  const token = readCookie(req.headers.cookie) || (req.get('authorization') || '').match(/^Bearer (.+)$/)?.[1];
+  if (token) {
+    let payload;
+    try { payload = jwt.verify(token, process.env.JWT_SECRET, { issuer: 'wealthbridge', algorithms: ['HS256'] }); }
+    catch (error) { if (!['JsonWebTokenError', 'TokenExpiredError', 'NotBeforeError'].includes(error.name)) throw error; }
+    if (payload) {
+      await revoke(token, payload.exp);
+      req.app.get('io')?.in(`session:${digest(token)}`).disconnectSockets(true);
+    }
+  }
   clearSession(res);
   return res.status(204).end();
-});
+}));
 
 router.get('/me', requireAuth, (req, res) => {
   res.json({ success: true, user: publicUser(req.user) });
