@@ -11,6 +11,7 @@ const { rateLimit } = require('express-rate-limit');
 const connectDB = require('./config/db');
 const { User } = require('./models');
 const { readCookie } = require('./utils/sessionCookie');
+const { isRevoked, digest } = require('./utils/revokedSessions');
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -54,17 +55,19 @@ const io = new Server(httpServer, {
 app.set('io', io);
 
 io.use(async (socket, next) => {
-  let payload;
+  let payload, token;
   try {
     const origin = socket.handshake.headers.origin;
     if (origin && !allowedOrigins.includes(origin) && !(process.env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1):517[3-9]$/.test(origin))) return next(new Error('Origin not allowed.'));
-    const token = readCookie(socket.handshake.headers.cookie) || socket.handshake.auth?.token;
+    token = readCookie(socket.handshake.headers.cookie) || socket.handshake.auth?.token;
     if (!token) return next(new Error('Authentication required.'));
     payload = jwt.verify(token, process.env.JWT_SECRET, { issuer: 'wealthbridge', algorithms: ['HS256'] });
   } catch (_error) {
     return next(new Error('Invalid or expired session.'));
   }
   try {
+    if (await isRevoked(token)) return next(new Error('Session revoked.'));
+    socket.data.sessionDigest = digest(token);
     const user = await User.findById(payload.sub).select('_id role status');
     if (!user || user.status !== 'active') return next(new Error('Account is unavailable.'));
     socket.data.user = user;
@@ -77,6 +80,7 @@ io.use(async (socket, next) => {
 io.on('connection', (socket) => {
   const expiryTimer = setTimeout(() => socket.disconnect(true), Math.max(0, socket.data.expiresAt - Date.now()));
   socket.once('disconnect', () => clearTimeout(expiryTimer));
+  socket.join(`session:${socket.data.sessionDigest}`);
   socket.join(`user:${socket.data.user._id}`);
   if (socket.data.user.role === 'admin') socket.join('admins');
 });
