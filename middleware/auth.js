@@ -1,10 +1,13 @@
 const jwt = require('jsonwebtoken');
+const {readCookie,csrfGuard}=require('../utils/sessionCookie');
 const { User } = require('../models');
 
 const requireAuth = async (req, res, next) => {
   const authorization = req.get('authorization') || '';
-  const [scheme, token] = authorization.split(' ');
-  if (scheme !== 'Bearer' || !token) {
+  const [scheme, bearer] = authorization.split(' ');
+  const cookie=readCookie(req.headers.cookie);
+  const token=cookie || (scheme==='Bearer' ? bearer : '');
+  if (!token) {
     return res.status(401).json({ success: false, message: 'Authentication required.' });
   }
 
@@ -15,7 +18,7 @@ const requireAuth = async (req, res, next) => {
       return res.status(401).json({ success: false, message: 'Account is unavailable.' });
     }
     req.user = user;
-    return next();
+    return cookie ? csrfGuard(req,res,next) : next();
   } catch (error) {
     if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {
       return res.status(401).json({ success: false, message: 'Invalid or expired session.' });
