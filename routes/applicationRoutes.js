@@ -11,7 +11,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const { notifyAdmins, notifyUser } = require('../utils/notifications');
 
 const router = express.Router();
-const uploadDirectory = path.resolve(__dirname, '..', 'uploads', 'applications');
+const uploadDirectory = path.resolve(process.env.UPLOAD_DIRECTORY || path.join(__dirname, '..', 'uploads', 'applications'));
 fs.mkdirSync(uploadDirectory, { recursive: true });
 const allowedTypes = new Map([
   ['application/pdf', '.pdf'],
@@ -129,6 +129,7 @@ router.post('/', requireAuth, upload.array('documents', 5), [
     mimeType: file.mimetype,
     size: file.size
   }));
+  let persisted = false;
   try {
     const application = await Application.create({
       applicant: req.user._id,
@@ -142,14 +143,15 @@ router.post('/', requireAuth, upload.array('documents', 5), [
       documents,
       history: [{ previousStatus: null, status: 'Submitted', adminId: null, remarks: 'Application submitted.' }]
     });
+    persisted = true;
     const io = req.app.get('io');
-    await Promise.all([
+    await Promise.allSettled([
       notifyUser(req.user._id, `Your ${category} application has been submitted.`, 'success', application._id, io),
       notifyAdmins(`New ${category} application received from ${req.user.name}.`, application._id, io)
     ]);
     return res.status(201).json({ success: true, data: application });
   } catch (error) {
-    await cleanUploadedFiles(req.files);
+    if (!persisted) await cleanUploadedFiles(req.files);
     throw error;
   }
 }));
@@ -192,7 +194,7 @@ router.post('/:id/documents', requireAuth, asyncHandler(async (req, res, next) =
   try {
     req.application.documents.push(...documents);
     await req.application.save();
-    await notifyAdmins(`Additional documents received for application #${String(req.application._id).slice(-8).toUpperCase()}.`, req.application._id, req.app.get('io'));
+    await notifyAdmins(`Additional documents received for application #${String(req.application._id).slice(-8).toUpperCase()}.`, req.application._id, req.app.get('io')).catch(error => console.error('Notification failed:', error.message));
     return res.status(201).json({ success: true, data: req.application });
   } catch (error) {
     await cleanUploadedFiles(req.files);
