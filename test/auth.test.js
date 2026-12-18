@@ -201,3 +201,32 @@ test('browser login without request verification header is rejected', async () =
   });
   assert.equal(response.status, 403);
 });
+
+test('2FA login requires a valid unused second factor before issuing a session', async () => {
+  const { generateSecret, encryptSecret, codeAt } = require('../utils/totp');
+  const secret = generateSecret();
+  const user = { id: 'factor-user', _id: 'factor-user', name: 'Factor User', email: 'factor@gmail.com', role: 'user', status: 'active', twoFactorEnabled: true, twoFactorSecret: encryptSecret(secret), twoFactorLastCounter: -1, comparePassword: async () => true };
+  User.findOne = () => ({ select: async () => user });
+  const originalUpdate = User.updateOne;
+  User.updateOne = async (filter, update) => {
+    if (!filter.twoFactorLastCounter || user.twoFactorLastCounter >= filter.twoFactorLastCounter.$lt) return { modifiedCount: 0 };
+    user.twoFactorLastCounter = update.$set.twoFactorLastCounter;
+    return { modifiedCount: 1 };
+  };
+  const login = otp => request('/api/auth/login', null, { method: 'POST', headers: { 'X-WealthBridge-Request': '1' }, body: JSON.stringify({ email: user.email, password: 'test-password', ...(otp ? { otp } : {}) }) });
+  try {
+    const challenge = await login();
+    assert.equal((await challenge.json()).requiresTwoFactor, true);
+    assert.equal(challenge.headers.get('set-cookie'), null);
+    const invalid = await login('invalid');
+    assert.equal(invalid.status, 401);
+    assert.equal(invalid.headers.get('set-cookie'), null);
+    const otp = codeAt(secret, Math.floor(Date.now() / 30000));
+    const valid = await login(otp);
+    assert.equal(valid.status, 200);
+    assert.match(valid.headers.get('set-cookie'), /HttpOnly/i);
+    const replay = await login(otp);
+    assert.equal(replay.status, 401);
+    assert.equal(replay.headers.get('set-cookie'), null);
+  } finally { User.updateOne = originalUpdate; }
+});
