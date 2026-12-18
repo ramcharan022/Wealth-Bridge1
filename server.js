@@ -85,6 +85,7 @@ app.use('/api/products', require('./routes/productRoutes'));
 app.use('/api/applications', require('./routes/applicationRoutes'));
 app.use('/api/admin', require('./routes/adminRoutes'));
 app.use('/api/notifications', require('./routes/notificationRoutes'));
+app.use('/api/assistant', require('./routes/assistantRoutes'));
 
 const frontendDist = path.join(__dirname, 'frontend', 'dist');
 if (fs.existsSync(frontendDist)) app.use(express.static(frontendDist));
