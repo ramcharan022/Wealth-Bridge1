@@ -2,7 +2,8 @@ const token = () => localStorage.getItem('wealthbridge-token');
 
 export async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
-  const request = { ...options, headers };
+  headers.set('X-WealthBridge-Request', '1');
+  const request = { ...options, headers, credentials: 'same-origin' };
   if (token()) headers.set('Authorization', `Bearer ${token()}`);
   if (options.body && !(options.body instanceof FormData) && typeof options.body !== 'string') {
     headers.set('Content-Type', 'application/json');
