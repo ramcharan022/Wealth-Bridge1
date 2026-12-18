@@ -15,10 +15,11 @@ const requireAuth = async (req, res, next) => {
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET, { issuer: 'wealthbridge', algorithms: ['HS256'] });
     if (await isRevoked(token)) return res.status(401).json({ success: false, message: 'Session revoked.' });
-    const user = await User.findById(payload.sub).select('_id name email role status');
+    const user = await User.findById(payload.sub).select('_id name email role status sessionVersion twoFactorEnabled');
     if (!user || user.status !== 'active') {
       return res.status(401).json({ success: false, message: 'Account is unavailable.' });
     }
+    if ((payload.sv ?? 0) !== (user.sessionVersion ?? 0)) return res.status(401).json({ success: false, message: 'Security settings changed. Sign in again.' });
     req.user = user;
     return cookie ? csrfGuard(req,res,next) : next();
   } catch (error) {
