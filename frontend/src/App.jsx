@@ -78,6 +78,7 @@ function App() {
 }
 
 function AuthPage({ onAuthenticated }) {
+  const { t } = useTranslation();
   const [mode, setMode] = useState('login');
   const [accountType, setAccountType] = useState('user');
   const [form, setForm] = useState({ name: '', email: '', password: '', invitationToken: '' });
@@ -140,26 +141,26 @@ function AuthPage({ onAuthenticated }) {
       <section className="auth-panel">
         <div className="auth-card">
           <div className="auth-heading">
-            <span className="eyebrow">{isRegister ? 'Create your account' : 'Welcome back'}</span>
-            <h2>{isRegister ? 'Get started with WealthBridge' : 'Sign in to your account'}</h2>
-            <p>{isRegister ? 'Choose the account type you need.' : 'Enter your credentials to continue.'}</p>
+            <span className="eyebrow">{isRegister ? t('createAccount') : t('welcomeBack')}</span>
+            <h2>{isRegister ? t('registerHeading') : t('signInHeading')}</h2>
+            <p>{isRegister ? t('chooseType') : t('enterCredentials')}</p>
           </div>
           {isRegister && (
             <div className="account-switch" role="group" aria-label="Account type">
-              <button type="button" className={accountType === 'user' ? 'selected' : ''} onClick={() => setAccountType('user')}>User</button>
-              <button type="button" className={accountType === 'admin' ? 'selected' : ''} onClick={() => setAccountType('admin')}>Admin</button>
+              <button type="button" className={accountType === 'user' ? 'selected' : ''} onClick={() => setAccountType('user')}>{t('user')}</button>
+              <button type="button" className={accountType === 'admin' ? 'selected' : ''} onClick={() => setAccountType('admin')}>{t('admin')}</button>
             </div>
           )}
           <form onSubmit={submit} className="form-stack">
-            {isRegister && <label>Full name<input required minLength="2" maxLength="120" autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
-            <label>Email address<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={accountType === 'admin' ? 'you@admin.com' : 'you@gmail.com'} /></label>
-            <label>Password<input required type="password" minLength={isRegister && accountType === 'admin' ? 12 : 8} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} /></label>
-            {isRegister && accountType === 'admin' && <label>Invitation token<input required value={form.invitationToken} onChange={(event) => setForm({ ...form, invitationToken: event.target.value })} placeholder="Paste the invitation token" /></label>}
-            {!isRegister && requiresTwoFactor && <label>Authenticator or recovery code<input required autoComplete="one-time-code" maxLength={24} value={otp} onChange={e => setOtp(e.target.value)} /></label>}
+            {isRegister && <label>{t('fullName')}<input required minLength="2" maxLength="120" autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
+            <label>{t('email')}<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={accountType === 'admin' ? 'you@admin.com' : 'you@gmail.com'} /></label>
+            <label>{t('password')}<input required type="password" minLength={isRegister && accountType === 'admin' ? 12 : 8} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} /></label>
+            {isRegister && accountType === 'admin' && <label>{t('invitation')}<input required value={form.invitationToken} onChange={(event) => setForm({ ...form, invitationToken: event.target.value })} placeholder="Paste the invitation token" /></label>}
+            {!isRegister && requiresTwoFactor && <label>{t('factorCode')}<input required autoComplete="one-time-code" maxLength={24} value={otp} onChange={e => setOtp(e.target.value)} /></label>}
             {error && <div className="inline-error" role="alert">{error}</div>}
-            <button type="submit" className="button button-primary button-wide" disabled={busy}>{busy ? 'Please wait…' : isRegister ? 'Create account' : 'Sign in'}<ArrowRight size={17} /></button>
+            <button type="submit" className="button button-primary button-wide" disabled={busy}>{busy ? t('wait') : isRegister ? t('createAccount') : t('signIn')}<ArrowRight size={17} /></button>
           </form>
-          <p className="auth-switch">{isRegister ? 'Already have an account?' : 'New to WealthBridge?'} <button type="button" onClick={() => { setMode(isRegister ? 'login' : 'register'); setError(''); setRequiresTwoFactor(false); setOtp(''); }}>{isRegister ? 'Sign in' : 'Create an account'}</button></p>
+          <p className="auth-switch">{isRegister ? 'Already have an account?' : 'New to WealthBridge?'} <button type="button" onClick={() => { setMode(isRegister ? 'login' : 'register'); setError(''); setRequiresTwoFactor(false); setOtp(''); }}>{isRegister ? t('signIn') : t('createAccount')}</button></p>
           {isRegister && accountType === 'admin' && <p className="security-note"><ShieldCheck size={14} /> Admin registration is invitation-only.</p>}
         </div>
       </section>
