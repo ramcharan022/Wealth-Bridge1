@@ -61,9 +61,14 @@ function App() {
     localStorage.setItem('wealthbridge-token', result.token);
     setSession(result.user);
   };
-  const logout = () => {
-    localStorage.removeItem('wealthbridge-token');
-    setSession(null);
+  const logout = async () => {
+    try {
+      await api('/auth/logout', { method: 'POST' });
+      localStorage.removeItem('wealthbridge-token');
+      setSession(null);
+    } catch (error) {
+      window.alert(error.message || 'Logout failed. Please retry.');
+    }
   };
 
   if (booting) return <div className="boot-screen"><div className="spinner" /><span>Loading your workspace…</span></div>;
