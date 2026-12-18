@@ -18,7 +18,7 @@ router.use((req, res, next) => req.get('Origin') ? csrfGuard(req, res, next) : n
 const emailRule = /^[^\s@]+@(gmail|admin)\.com$/i;
 const publicUserEmailRule = /^[^\s@]+@gmail\.com$/i;
 const issueToken = (user) => jwt.sign(
-  { sub: user.id },
+  { sub: user.id, sv: user.sessionVersion ?? 0 },
   process.env.JWT_SECRET,
   { expiresIn: '12h', issuer: 'wealthbridge', algorithm: 'HS256', jwtid: crypto.randomUUID() }
 );
@@ -169,10 +169,13 @@ router.post('/2fa/enable', requireAuth, asyncHandler(async (req, res) => {
   if (step === null) return res.status(400).json({ message: 'Invalid verification code.' });
   const codes = recoveryCodes();
   const result = await User.updateOne({ _id: user._id, twoFactorEnabled: { $ne: true }, twoFactorPending: user.twoFactorPending, twoFactorPendingUntil: { $gt: new Date() } }, {
+    $inc: { sessionVersion: 1 },
     $set: { twoFactorEnabled: true, twoFactorSecret: user.twoFactorPending, twoFactorLastCounter: step, twoFactorRecovery: codes.map(hashRecovery) },
     $unset: { twoFactorPending: '', twoFactorPendingUntil: '' }
   });
   if (!result.modifiedCount) return res.status(409).json({ message: 'Setup changed. Please retry.' });
+  req.app.get('io')?.in(`user:${user._id}`).disconnectSockets(true);
+  setSession(res, issueToken({ id: user.id, sessionVersion: (user.sessionVersion ?? 0) + 1 }));
   res.json({ enabled: true, recoveryCodes: codes });
 }));
 
@@ -180,8 +183,10 @@ router.post('/2fa/disable', requireAuth, asyncHandler(async (req, res) => {
   const user = await User.findById(req.user._id).select('+password +twoFactorSecret +twoFactorLastCounter +twoFactorRecovery');
   if (!user || typeof req.body.password !== 'string' || !(await user.comparePassword(req.body.password))) return res.status(401).json({ message: 'Password verification failed.' });
   if (!user.twoFactorEnabled || !(await consumeFactor(user, req.body.otp))) return res.status(400).json({ message: 'Valid second factor required.' });
-  const result = await User.updateOne({ _id: user._id, twoFactorEnabled: true, twoFactorSecret: user.twoFactorSecret }, { $set: { twoFactorEnabled: false, twoFactorLastCounter: -1, twoFactorRecovery: [] }, $unset: { twoFactorSecret: '', twoFactorPending: '', twoFactorPendingUntil: '' } });
+  const result = await User.updateOne({ _id: user._id, twoFactorEnabled: true, twoFactorSecret: user.twoFactorSecret }, { $inc: { sessionVersion: 1 }, $set: { twoFactorEnabled: false, twoFactorLastCounter: -1, twoFactorRecovery: [] }, $unset: { twoFactorSecret: '', twoFactorPending: '', twoFactorPendingUntil: '' } });
   if (!result.modifiedCount) return res.status(409).json({ message: 'Security settings changed. Please retry.' });
+  req.app.get('io')?.in(`user:${user._id}`).disconnectSockets(true);
+  setSession(res, issueToken({ id: user.id, sessionVersion: (user.sessionVersion ?? 0) + 1 }));
   res.json({ enabled: false });
 }));
 
