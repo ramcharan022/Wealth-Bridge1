@@ -8,6 +8,9 @@ const notifyUser = async (userId, message, type, applicationId, io) => {
     application: applicationId
   });
   if (io) io.to(`user:${userId}`).emit('notification', notification);
+  if (process.env.EMAIL_ENABLED === 'true') {
+    await require('./emailDelivery').sendUpdate(userId).catch(() => console.error('Email delivery failed'));
+  }
   return notification;
 };
 
