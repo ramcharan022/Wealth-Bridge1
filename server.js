@@ -68,8 +68,9 @@ io.use(async (socket, next) => {
   try {
     if (await isRevoked(token)) return next(new Error('Session revoked.'));
     socket.data.sessionDigest = digest(token);
-    const user = await User.findById(payload.sub).select('_id role status');
+    const user = await User.findById(payload.sub).select('_id role status sessionVersion');
     if (!user || user.status !== 'active') return next(new Error('Account is unavailable.'));
+    if ((payload.sv ?? 0) !== (user.sessionVersion ?? 0)) return next(new Error('Security settings changed. Sign in again.'));
     socket.data.user = user;
     socket.data.expiresAt = payload.exp * 1000;
     return next();
