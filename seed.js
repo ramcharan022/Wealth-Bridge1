@@ -1,12 +1,12 @@
 require('dotenv').config();
 const mongoose = require('mongoose');
-const { Bank, User, LoanProduct, InvestmentScheme, InsurancePlan, Application, Notification, Review } = require('./models');
+const { Bank, LoanProduct, InvestmentScheme, InsurancePlan } = require('./models');
 
 const seedData = async () => {
   try {
     // Connect to database
     try {
-      const mongoUri = process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/finwise';
+      const mongoUri = process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/wealthbridge';
       await mongoose.connect(mongoUri, {
         serverSelectionTimeoutMS: 5000
       });
@@ -16,46 +16,19 @@ const seedData = async () => {
       throw new Error(`MongoDB connection failed: ${err.message}`);
     }
 
-    // Clear existing data
-    if (process.env.NODE_ENV === 'production' || process.env.ALLOW_DESTRUCTIVE_SEED !== 'true') {
-      throw new Error('Demo reset disabled. Use a disposable local database and explicitly set ALLOW_DESTRUCTIVE_SEED=true.');
-    }
-    if (!process.env.DEMO_USER_PASSWORD || process.env.DEMO_USER_PASSWORD.length < 12) throw new Error('Set DEMO_USER_PASSWORD to at least 12 characters.');
-    await Bank.deleteMany();
-    await User.deleteMany();
-    await LoanProduct.deleteMany();
-    await InvestmentScheme.deleteMany();
-    await InsurancePlan.deleteMany();
-    await Application.deleteMany();
-    await Notification.deleteMany();
-    await Review.deleteMany();
-    console.log('Existing data cleared.');
-
-    // 1. Seed Users
-    const users = await User.create([
-      {
-        name: 'John Doe',
-        email: 'user@gmail.com',
-        password: process.env.DEMO_USER_PASSWORD,
-        role: 'user',
-        isVerified: true,
-        profile: {
-          annualIncome: 1200000,
-          employmentType: 'Salaried',
-          companyName: 'Tech Solutions Ltd',
-          creditScore: 780,
-          existingEmi: 5000,
-          state: 'Maharashtra',
-          age: 28,
-          gender: 'Male',
-          city: 'Mumbai'
-        }
+    // Insert missing demo catalog entries only; never overwrite existing records.
+    async function insertMissing(Model, rows, keys) {
+      const results = [];
+      for (const row of rows) {
+        const filter = Object.fromEntries(keys.map(key => [key, row[key]]));
+        const existing = await Model.findOne(filter);
+        results.push(existing || await Model.create({ ...row, ...(Model === Bank ? {} : { demo: true, eligibilityCriteria: 'Illustrative demo only; verify current terms with the provider. ' + (row.eligibilityCriteria || '') }) }));
       }
-    ]);
-    console.log('Users seeded.');
+      return results;
+    }
 
     // 2. Seed Banks
-    const banks = await Bank.create([
+    const banks = await insertMissing(Bank, [
       { name: 'SBI', logo: '🏦 SBI', type: 'Government', rating: 4.5, baseInterestRate: 7.0 },
       { name: 'Bank of Baroda', logo: '🍊 BoB', type: 'Government', rating: 4.2, baseInterestRate: 7.2 },
       { name: 'PNB', logo: '🟡 PNB', type: 'Government', rating: 3.9, baseInterestRate: 7.4 },
@@ -66,7 +39,7 @@ const seedData = async () => {
       { name: 'Axis Bank', logo: '🟪 Axis', type: 'Private', rating: 4.4, baseInterestRate: 8.0 },
       { name: 'Kotak Bank', logo: '🟥 Kotak', type: 'Private', rating: 4.5, baseInterestRate: 7.75 },
       { name: 'Yes Bank', logo: '🔹 Yes', type: 'Private', rating: 3.8, baseInterestRate: 8.5 }
-    ]);
+    ], ['name']);
     console.log('Banks seeded.');
 
     const bankMap = {};
@@ -75,7 +48,7 @@ const seedData = async () => {
     });
 
     // 3. Seed Loan Products
-    const loanProducts = await LoanProduct.create([
+    const loanProducts = await insertMissing(LoanProduct, [
       // SBI
       {
         bank: bankMap['SBI'],
@@ -237,11 +210,11 @@ const seedData = async () => {
         eligibilityCriteria: 'Must be an active farmer or owner of arable agricultural lands.',
         requiredDocuments: ['Land Possession Certificate (LPC)', 'Aadhaar Card', 'KCC Passbook']
       }
-    ]);
+    ], ['bank', 'type']);
     console.log('Loan Products seeded.');
 
     // 4. Seed Investment Schemes
-    const investmentSchemes = await InvestmentScheme.create([
+    const investmentSchemes = await insertMissing(InvestmentScheme, [
       // SBI
       {
         bank: bankMap['SBI'],
@@ -330,11 +303,11 @@ const seedData = async () => {
         taxBenefits: true,
         description: 'National Savings Certificate (NSC) provides robust mid-term secure savings with tax rebates.'
       }
-    ]);
+    ], ['bank', 'type']);
     console.log('Investment Schemes seeded.');
 
     // 5. Seed Health Insurance Plans
-    const insurancePlans = await InsurancePlan.create([
+    const insurancePlans = await insertMissing(InsurancePlan, [
       {
         companyName: 'HDFC ERGO',
         type: 'Family Floater',
@@ -392,58 +365,15 @@ const seedData = async () => {
         exclusions: ['Illness diagnosed within first 90 days', 'Alcohol/Drug addiction outcomes'],
         benefits: ['Lump-sum payout upon diagnosis of 32 covered critical illnesses', 'Global treatment coverage options']
       }
-    ]);
+    ], ['companyName', 'type']);
     console.log('Health Insurance Plans seeded.');
 
-    // 6. Seed Reviews
-    await Review.create([
-      {
-        user: users[0]._id,
-        productId: loanProducts[0]._id, // SBI Home Loan
-        category: 'loan',
-        rating: 5,
-        comment: 'Excellent home loan options. The legal audit took a bit longer, but the interest rate is the lowest in the market.'
-      },
-      {
-        user: users[0]._id,
-        productId: loanProducts[3]._id, // HDFC Personal Loan
-        category: 'loan',
-        rating: 4,
-        comment: 'Incredibly fast disbursement. Disbursed within 24 hours. Slightly high processing fee though.'
-      },
-      {
-        user: users[0]._id,
-        productId: investmentSchemes[1]._id, // SBI PPF
-        category: 'investment',
-        rating: 5,
-        comment: 'The perfect tax-saving long-term investment. Highly secure and hassle-free tax rebates.'
-      },
-      {
-        user: users[0]._id,
-        productId: insurancePlans[0]._id, // HDFC Ergo Family Floater
-        category: 'insurance',
-        rating: 5,
-        comment: 'Had to claim once last year. Seamless cashless experience. Fully recommended.'
-      }
-    ]);
-    console.log('Reviews seeded.');
-
-    // 7. Seed Notifications
-    await Notification.create([
-      {
-        user: users[0]._id,
-        message: 'Welcome to FinWise! Explore loan, investment and health insurance comparisons to find the best fit.',
-        type: 'success',
-        read: false
-      }
-    ]);
-    console.log('Initial notification seeded.');
-
-    console.log('All seeding operations completed successfully!');
-    process.exit(0);
+    console.log('Demo catalog ready. Rates and terms are illustrative, not live offers.');
+    await mongoose.disconnect();
   } catch (error) {
     console.error('Seeding failed:', error);
-    process.exit(1);
+    await mongoose.disconnect();
+    process.exitCode = 1;
   }
 };
 
