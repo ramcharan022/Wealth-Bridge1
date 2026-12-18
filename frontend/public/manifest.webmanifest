@@ -1,0 +1,17 @@
+{
+  "name": "WealthBridge",
+  "short_name": "WealthBridge",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101b29",
+  "theme_color": "#087c68",
+  "icons": [
+    {
+      "src": "/wealthbridge.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
