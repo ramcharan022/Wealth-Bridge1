@@ -16,6 +16,7 @@ import AdvancedProducts, { FinancialTools } from './AdvancedProducts.jsx';
 import Recommendations, { Planner } from './Recommendations.jsx';
 import Assistant from './Assistant.jsx';
 import DocumentOCR from './DocumentOCR.jsx';
+import SecuritySettings from './SecuritySettings.jsx';
 
 const stages = ['Submitted', 'Documents Under Review', 'Bank Review', 'Approved', 'Disbursed'];
 const applicationStatuses = [...stages, 'Rejected'];
@@ -73,7 +74,7 @@ function App() {
 
   if (booting) return <div className="boot-screen"><div className="spinner" /><span>Loading your workspace…</span></div>;
   if (!session) return <>{languagePicker}{themeToggle}<AuthPage onAuthenticated={onAuthenticated} /></>;
-  return <>{languagePicker}{themeToggle}{session.role === 'admin' ? <AdminPanel user={session} onLogout={logout} /> : <UserPortal user={session} onLogout={logout} />}</>;
+  return <>{languagePicker}{themeToggle}{session.role === 'admin' ? <AdminPanel user={session} onLogout={logout} /> : <UserPortal user={session} onLogout={logout} />}<SecuritySettings /></>;
 }
 
 function AuthPage({ onAuthenticated }) {
@@ -82,6 +83,8 @@ function AuthPage({ onAuthenticated }) {
   const [form, setForm] = useState({ name: '', email: '', password: '', invitationToken: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
+  const [otp, setOtp] = useState('');
   const isRegister = mode === 'register';
 
   const submit = async (event) => {
@@ -105,7 +108,7 @@ function AuthPage({ onAuthenticated }) {
       const result = await api(path, {
         method: 'POST',
         body: mode === 'login'
-          ? { email, password: form.password }
+          ? { email, password: form.password, ...(requiresTwoFactor ? { otp } : {}) }
           : {
               name: form.name,
               email,
@@ -113,6 +116,8 @@ function AuthPage({ onAuthenticated }) {
               ...(accountType === 'admin' ? { invitationToken: form.invitationToken } : { role: 'user' })
             }
       });
+      if (result.requiresTwoFactor) { setRequiresTwoFactor(true); return; }
+      setOtp('');
       onAuthenticated(result);
     } catch (requestError) {
       setError(requestError.message);
@@ -150,10 +155,11 @@ function AuthPage({ onAuthenticated }) {
             <label>Email address<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={accountType === 'admin' ? 'you@admin.com' : 'you@gmail.com'} /></label>
             <label>Password<input required type="password" minLength={isRegister && accountType === 'admin' ? 12 : 8} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} /></label>
             {isRegister && accountType === 'admin' && <label>Invitation token<input required value={form.invitationToken} onChange={(event) => setForm({ ...form, invitationToken: event.target.value })} placeholder="Paste the invitation token" /></label>}
+            {!isRegister && requiresTwoFactor && <label>Authenticator or recovery code<input required autoComplete="one-time-code" maxLength={24} value={otp} onChange={e => setOtp(e.target.value)} /></label>}
             {error && <div className="inline-error" role="alert">{error}</div>}
             <button type="submit" className="button button-primary button-wide" disabled={busy}>{busy ? 'Please wait…' : isRegister ? 'Create account' : 'Sign in'}<ArrowRight size={17} /></button>
           </form>
-          <p className="auth-switch">{isRegister ? 'Already have an account?' : 'New to WealthBridge?'} <button type="button" onClick={() => { setMode(isRegister ? 'login' : 'register'); setError(''); }}>{isRegister ? 'Sign in' : 'Create an account'}</button></p>
+          <p className="auth-switch">{isRegister ? 'Already have an account?' : 'New to WealthBridge?'} <button type="button" onClick={() => { setMode(isRegister ? 'login' : 'register'); setError(''); setRequiresTwoFactor(false); setOtp(''); }}>{isRegister ? 'Sign in' : 'Create an account'}</button></p>
           {isRegister && accountType === 'admin' && <p className="security-note"><ShieldCheck size={14} /> Admin registration is invitation-only.</p>}
         </div>
       </section>
