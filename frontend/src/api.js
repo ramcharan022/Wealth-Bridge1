@@ -1,10 +1,7 @@
-const token = () => localStorage.getItem('wealthbridge-token');
-
 export async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
   headers.set('X-WealthBridge-Request', '1');
   const request = { ...options, headers, credentials: 'same-origin' };
-  if (token()) headers.set('Authorization', `Bearer ${token()}`);
   if (options.body && !(options.body instanceof FormData) && typeof options.body !== 'string') {
     headers.set('Content-Type', 'application/json');
     request.body = JSON.stringify(options.body);
@@ -21,7 +18,7 @@ export async function api(path, options = {}) {
 
 export async function downloadDocument(applicationId, documentId, filename) {
   const response = await fetch(`/api/applications/${applicationId}/documents/${documentId}`, {
-    headers: token() ? { Authorization: `Bearer ${token()}` } : {}
+    credentials: 'same-origin'
   });
   if (!response.ok) throw new Error('Document download failed.');
   const blob = await response.blob();
