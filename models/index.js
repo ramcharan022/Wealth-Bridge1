@@ -24,6 +24,12 @@ const userSchema = new Schema({
   role: { type: String, enum: ['user', 'admin'], default: 'user', immutable: true },
   status: { type: String, enum: ['active', 'inactive'], default: 'active' },
   isVerified: { type: Boolean, default: false },
+  twoFactorEnabled: { type: Boolean, default: false },
+  twoFactorSecret: { type: String, select: false },
+  twoFactorPending: { type: String, select: false },
+  twoFactorPendingUntil: { type: Date, select: false },
+  twoFactorLastCounter: { type: Number, default: -1, select: false },
+  twoFactorRecovery: { type: [String], default: [], select: false },
   profile: { type: Schema.Types.Mixed, default: {} }
 }, { timestamps: true });
 
