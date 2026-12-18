@@ -47,10 +47,10 @@ function App() {
   useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; localStorage.setItem('wealthbridge-theme', dark ? 'dark' : 'light'); }, [dark]);
   const themeToggle = <button className="theme-toggle button button-outline" onClick={() => setDark(v => !v)} aria-pressed={dark}>{dark ? t('light') : t('dark')}</button>;
   const [session, setSession] = useState(null);
-  const [booting, setBooting] = useState(Boolean(localStorage.getItem('wealthbridge-token')));
+  const [booting, setBooting] = useState(true);
 
   useEffect(() => {
-    if (!localStorage.getItem('wealthbridge-token')) return;
+    localStorage.removeItem('wealthbridge-token');
     api('/auth/me')
       .then(({ user }) => setSession(user))
       .catch(() => localStorage.removeItem('wealthbridge-token'))
@@ -58,7 +58,7 @@ function App() {
   }, []);
 
   const onAuthenticated = (result) => {
-    localStorage.setItem('wealthbridge-token', result.token);
+    localStorage.removeItem('wealthbridge-token');
     setSession(result.user);
   };
   const logout = async () => {
@@ -163,9 +163,7 @@ function AuthPage({ onAuthenticated }) {
 
 function useLiveNotifications(onNotification) {
   useEffect(() => {
-    const token = localStorage.getItem('wealthbridge-token');
-    if (!token) return undefined;
-    const socket = io({ auth: { token }, transports: ['websocket', 'polling'] });
+    const socket = io({ transports: ['websocket', 'polling'] });
     socket.on('notification', onNotification);
     return () => socket.disconnect();
   }, [onNotification]);
