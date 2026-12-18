@@ -17,7 +17,7 @@ COPY --chown=node:node models ./models
 COPY --chown=node:node routes ./routes
 COPY --chown=node:node utils ./utils
 COPY --chown=node:node scripts ./scripts
-COPY --chown=node:node server.js seed.js ./
+COPY --chown=node:node server.js seed.js openapi.json ./
 COPY --from=build --chown=node:node /app/frontend/dist ./frontend/dist
 USER node
 EXPOSE 5000
