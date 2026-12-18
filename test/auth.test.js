@@ -1,0 +1,157 @@
+const { after, before, test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const jwt = require('jsonwebtoken');
+
+process.env.JWT_SECRET = 'unit-test-secret-that-is-long-enough-for-jwt-signing';
+const { app } = require('../server');
+const { ActivityLog, Application, Notification, User } = require('../models');
+
+let server;
+let baseUrl;
+const originalFindById = User.findById;
+const originalApplicationFindById = Application.findById;
+const originalApplicationFindOne = Application.findOne;
+const originalActivityCreate = ActivityLog.create;
+const originalNotificationCreate = Notification.create;
+
+const makeToken = (id) => jwt.sign(
+  { sub: id },
+  process.env.JWT_SECRET,
+  { expiresIn: '5m', issuer: 'wealthbridge' }
+);
+const request = (path, token, options = {}) => fetch(`${baseUrl}${path}`, {
+  ...options,
+  headers: {
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {})
+  }
+});
+
+before(async () => {
+  server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  User.findById = originalFindById;
+  Application.findById = originalApplicationFindById;
+  Application.findOne = originalApplicationFindOne;
+  ActivityLog.create = originalActivityCreate;
+  Notification.create = originalNotificationCreate;
+  await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+});
+
+test('admin APIs reject unauthenticated requests', async () => {
+  const response = await request('/api/admin/stats');
+  assert.equal(response.status, 401);
+});
+
+test('a normal user cannot access admin APIs', async () => {
+  User.findById = () => ({
+    select: async () => ({ _id: 'user-id', name: 'Test User', email: 'person@gmail.com', role: 'user', status: 'active' })
+  });
+  const response = await request('/api/admin/stats', makeToken('user-id'));
+  assert.equal(response.status, 403);
+});
+
+test('public registration rejects admin account creation and non-Gmail user email', async () => {
+  const adminResponse = await request('/api/auth/register', null, {
+    method: 'POST',
+    body: JSON.stringify({ name: 'Admin Example', email: 'admin@admin.com', password: 'a-very-long-password', role: 'admin' })
+  });
+  assert.equal(adminResponse.status, 400);
+
+  const emailResponse = await request('/api/auth/register', null, {
+    method: 'POST',
+    body: JSON.stringify({ name: 'User Example', email: 'person@example.com', password: 'a-long-password', role: 'user' })
+  });
+  assert.equal(emailResponse.status, 400);
+  const errorBody = await emailResponse.json();
+  assert.equal(JSON.stringify(errorBody).includes('a-long-password'), false);
+});
+
+test('user application lookup is scoped to the authenticated owner', async () => {
+  User.findById = () => ({
+    select: async () => ({ _id: 'user-id', name: 'Test User', email: 'person@gmail.com', role: 'user', status: 'active' })
+  });
+  let filter;
+  Application.findOne = (query) => {
+    filter = query;
+    return {
+      populate() { return this; },
+      then(resolve, reject) { return Promise.resolve(null).then(resolve, reject); }
+    };
+  };
+  const response = await request('/api/applications/application-id', makeToken('user-id'));
+  assert.equal(response.status, 404);
+  assert.equal(String(filter.applicant), 'user-id');
+});
+
+test('document uploads reject spoofed MIME types and clean up rejected files', async () => {
+  User.findById = () => ({
+    select: async () => ({ _id: 'user-id', name: 'Test User', email: 'person@gmail.com', role: 'user', status: 'active' })
+  });
+  const uploadDirectory = path.resolve(__dirname, '..', 'uploads', 'applications');
+  const beforeFiles = (await fs.readdir(uploadDirectory)).sort();
+  const form = new FormData();
+  form.append('category', 'loan');
+  form.append('documents', new Blob(['this is not a PDF'], { type: 'application/pdf' }), 'fake.pdf');
+  const response = await fetch(`${baseUrl}/api/applications`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${makeToken('user-id')}` },
+    body: form
+  });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).message, /signature/);
+  assert.deepEqual((await fs.readdir(uploadDirectory)).sort(), beforeFiles);
+});
+
+test('application workflow rejects an invalid status jump', async () => {
+  User.findById = () => ({
+    select: async () => ({ _id: 'admin-id', name: 'Test Admin', email: 'admin@admin.com', role: 'admin', status: 'active' })
+  });
+  let saved = false;
+  Application.findById = async () => ({
+    _id: 'application-id',
+    status: 'Submitted',
+    save: async () => { saved = true; }
+  });
+  const response = await request('/api/admin/applications/application-id/status', makeToken('admin-id'), {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'Disbursed', remarks: 'Invalid jump' })
+  });
+  assert.equal(response.status, 409);
+  assert.equal(saved, false);
+});
+
+test('valid application status updates record history and notify the applicant', async () => {
+  User.findById = () => ({
+    select: async () => ({ _id: 'admin-id', name: 'Test Admin', email: 'admin@admin.com', role: 'admin', status: 'active' })
+  });
+  const application = {
+    _id: 'application-id',
+    applicant: 'user-id',
+    category: 'loan',
+    status: 'Submitted',
+    history: [],
+    save: async () => {}
+  };
+  Application.findById = async () => application;
+  ActivityLog.create = async () => ({ _id: 'audit-id' });
+  Notification.create = async (value) => ({ ...value, _id: 'notification-id', createdAt: new Date() });
+
+  const response = await request('/api/admin/applications/application-id/status', makeToken('admin-id'), {
+    method: 'PATCH',
+    body: JSON.stringify({ status: 'Documents Under Review', remarks: 'Checking documents.' })
+  });
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(application.status, 'Documents Under Review');
+  assert.equal(application.history[0].previousStatus, 'Submitted');
+  assert.equal(String(application.history[0].adminId), 'admin-id');
+  assert.equal(result.data.history[0].remarks, 'Checking documents.');
+});

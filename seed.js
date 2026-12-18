@@ -1,6 +1,5 @@
 require('dotenv').config();
 const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
 const { Bank, User, LoanProduct, InvestmentScheme, InsurancePlan, Application, Notification, Review } = require('./models');
 
 const seedData = async () => {
@@ -14,8 +13,7 @@ const seedData = async () => {
       console.log('MongoDB Connected for Seeding...');
       process.env.MOCK_DB = 'false';
     } catch (err) {
-      console.warn('⚠️  MongoDB Connection failed during seeding. Falling back to seeding Mock JSON Database files...');
-      process.env.MOCK_DB = 'true';
+      throw new Error(`MongoDB connection failed: ${err.message}`);
     }
 
     // Clear existing data
@@ -30,22 +28,11 @@ const seedData = async () => {
     console.log('Existing data cleared.');
 
     // 1. Seed Users
-    const salt = await bcrypt.genSalt(10);
-    const hashedAdminPassword = await bcrypt.hash('admin123', salt);
-    const hashedUserPassword = await bcrypt.hash('user123', salt);
-
     const users = await User.create([
       {
-        name: 'FinWise Admin',
-        email: 'admin@finwise.com',
-        password: 'admin123', // schema pre-save encrypts it, but we can also write it directly
-        role: 'admin',
-        isVerified: true
-      },
-      {
         name: 'John Doe',
-        email: 'user@finwise.com',
-        password: 'user123',
+        email: 'user@gmail.com',
+        password: 'user12345',
         role: 'user',
         isVerified: true,
         profile: {
@@ -407,28 +394,28 @@ const seedData = async () => {
     // 6. Seed Reviews
     await Review.create([
       {
-        user: users[1]._id,
+        user: users[0]._id,
         productId: loanProducts[0]._id, // SBI Home Loan
         category: 'loan',
         rating: 5,
         comment: 'Excellent home loan options. The legal audit took a bit longer, but the interest rate is the lowest in the market.'
       },
       {
-        user: users[1]._id,
+        user: users[0]._id,
         productId: loanProducts[3]._id, // HDFC Personal Loan
         category: 'loan',
         rating: 4,
         comment: 'Incredibly fast disbursement. Disbursed within 24 hours. Slightly high processing fee though.'
       },
       {
-        user: users[1]._id,
+        user: users[0]._id,
         productId: investmentSchemes[1]._id, // SBI PPF
         category: 'investment',
         rating: 5,
         comment: 'The perfect tax-saving long-term investment. Highly secure and hassle-free tax rebates.'
       },
       {
-        user: users[1]._id,
+        user: users[0]._id,
         productId: insurancePlans[0]._id, // HDFC Ergo Family Floater
         category: 'insurance',
         rating: 5,
@@ -440,7 +427,7 @@ const seedData = async () => {
     // 7. Seed Notifications
     await Notification.create([
       {
-        user: users[1]._id,
+        user: users[0]._id,
         message: 'Welcome to FinWise! Explore loan, investment and health insurance comparisons to find the best fit.',
         type: 'success',
         read: false
