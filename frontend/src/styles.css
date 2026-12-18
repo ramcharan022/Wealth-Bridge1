@@ -464,3 +464,5 @@ button:focus-visible,a:focus-visible { outline: 3px solid #287bd1; outline-offse
 }
 @media (max-width:540px) { .user-welcome,.welcome-strip { min-height: 130px; border-radius: 16px; } .category-tabs button { padding: 10px 14px; } .public-products-grid { gap: 18px; } }
 @media (prefers-reduced-motion:reduce) { .public-product,.user-summary-card,.user-app-card,.stat-card,.button { transition: none; } .public-product:hover,.user-summary-card:hover,.user-app-card:hover,.stat-card:hover { transform: none; } }
+
+.advanced-panel { padding: 24px; margin: 24px 0; } .advanced-controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); gap:16px; margin:20px 0; } .advanced-controls label { display:grid; gap:6px; font-weight:600; } .advanced-controls input,.advanced-controls select { width:100%; min-width:0; } .public-product input[type=checkbox] { width:auto; } .public-product label { display:flex; align-items:center; gap:8px; margin:12px 0; }
