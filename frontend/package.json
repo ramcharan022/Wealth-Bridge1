@@ -10,11 +10,14 @@
   },
   "dependencies": {
     "finwise-backend": "file:..",
+    "i18next": "^27.2.15",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-i18next": "^18.0.3",
     "recharts": "^2.15.0",
-    "socket.io-client": "^4.8.1"
+    "socket.io-client": "^4.8.1",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
