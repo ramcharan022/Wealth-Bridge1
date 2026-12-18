@@ -10,6 +10,8 @@ const validateRequest = require('../utils/validateRequest');
 
 const { revoke, digest } = require('../utils/revokedSessions');
 const { readCookie, setSession, clearSession, csrfGuard } = require('../utils/sessionCookie');
+const { generateSecret, encodeBase32, encryptSecret, decryptSecret, verifyCode } = require('../utils/totp');
+const { recoveryCodes, hashRecovery, consumeFactor } = require('../utils/twoFactor');
 const router = express.Router();
 // Require verification for browser authentication requests; preserve non-browser API clients.
 router.use((req, res, next) => req.get('Origin') ? csrfGuard(req, res, next) : next());
@@ -27,6 +29,7 @@ const publicUser = (user) => ({
   email: user.email,
   role: user.role,
   status: user.status,
+  twoFactorEnabled: Boolean(user.twoFactorEnabled),
   createdAt: user.createdAt
 });
 
@@ -102,10 +105,11 @@ router.post('/register-admin', [
 router.post('/login', [
   body('email').trim().isEmail().custom((email) => emailRule.test(email)),
   body('password').isString().notEmpty(),
+  body('otp').optional().isString().isLength({ max: 24 }),
   validateRequest
 ], asyncHandler(async (req, res) => {
   const email = req.body.email.trim().toLowerCase();
-  const user = await User.findOne({ email }).select('+password');
+  const user = await User.findOne({ email }).select('+password +twoFactorSecret +twoFactorLastCounter +twoFactorRecovery');
   if (!user || !(await user.comparePassword(req.body.password))) {
     return res.status(401).json({ success: false, message: 'Email or password is incorrect.' });
   }
@@ -115,6 +119,10 @@ router.post('/login', [
   if ((user.role === 'admin' && !/@admin\.com$/i.test(email)) ||
       (user.role === 'user' && !/@gmail\.com$/i.test(email))) {
     return res.status(403).json({ success: false, message: 'This account email does not match its account type.' });
+  }
+  if (user.twoFactorEnabled) {
+    if (!req.body.otp) return res.json({ success: false, requiresTwoFactor: true });
+    if (!(await consumeFactor(user, req.body.otp))) return res.status(401).json({ success: false, message: 'Invalid or already used verification code.' });
   }
   if (user.role === 'admin') {
     await recordActivity(user, 'admin.login', 'user', user._id, { email: user.email });
@@ -137,6 +145,44 @@ router.post('/logout', csrfGuard, asyncHandler(async (req, res) => {
   }
   clearSession(res);
   return res.status(204).end();
+}));
+
+router.get('/2fa/status', requireAuth, asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id).select('twoFactorEnabled');
+  res.json({ enabled: Boolean(user.twoFactorEnabled) });
+}));
+
+router.post('/2fa/setup', requireAuth, asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id).select('+password');
+  if (!user || typeof req.body.password !== 'string' || !(await user.comparePassword(req.body.password))) return res.status(401).json({ message: 'Password verification failed.' });
+  const secret = generateSecret();
+  const result = await User.updateOne({ _id: user._id, twoFactorEnabled: { $ne: true } }, { $set: { twoFactorPending: encryptSecret(secret), twoFactorPendingUntil: new Date(Date.now() + 600000) } });
+  if (!result.matchedCount) return res.status(409).json({ message: 'Two-factor authentication is already enabled.' });
+  const encoded = encodeBase32(secret);
+  res.json({ secret: encoded, uri: 'otpauth://totp/WealthBridge:' + encodeURIComponent(user.email) + '?secret=' + encoded + '&issuer=WealthBridge&digits=6&period=30' });
+}));
+
+router.post('/2fa/enable', requireAuth, asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id).select('+twoFactorPending +twoFactorPendingUntil');
+  if (!user || user.twoFactorEnabled || !user.twoFactorPending || !(user.twoFactorPendingUntil > new Date())) return res.status(409).json({ message: 'Start a new two-factor setup.' });
+  const step = verifyCode(decryptSecret(user.twoFactorPending), req.body.otp);
+  if (step === null) return res.status(400).json({ message: 'Invalid verification code.' });
+  const codes = recoveryCodes();
+  const result = await User.updateOne({ _id: user._id, twoFactorEnabled: { $ne: true }, twoFactorPending: user.twoFactorPending, twoFactorPendingUntil: { $gt: new Date() } }, {
+    $set: { twoFactorEnabled: true, twoFactorSecret: user.twoFactorPending, twoFactorLastCounter: step, twoFactorRecovery: codes.map(hashRecovery) },
+    $unset: { twoFactorPending: '', twoFactorPendingUntil: '' }
+  });
+  if (!result.modifiedCount) return res.status(409).json({ message: 'Setup changed. Please retry.' });
+  res.json({ enabled: true, recoveryCodes: codes });
+}));
+
+router.post('/2fa/disable', requireAuth, asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id).select('+password +twoFactorSecret +twoFactorLastCounter +twoFactorRecovery');
+  if (!user || typeof req.body.password !== 'string' || !(await user.comparePassword(req.body.password))) return res.status(401).json({ message: 'Password verification failed.' });
+  if (!user.twoFactorEnabled || !(await consumeFactor(user, req.body.otp))) return res.status(400).json({ message: 'Valid second factor required.' });
+  const result = await User.updateOne({ _id: user._id, twoFactorEnabled: true, twoFactorSecret: user.twoFactorSecret }, { $set: { twoFactorEnabled: false, twoFactorLastCounter: -1, twoFactorRecovery: [] }, $unset: { twoFactorSecret: '', twoFactorPending: '', twoFactorPendingUntil: '' } });
+  if (!result.modifiedCount) return res.status(409).json({ message: 'Security settings changed. Please retry.' });
+  res.json({ enabled: false });
 }));
 
 router.get('/me', requireAuth, (req, res) => {
