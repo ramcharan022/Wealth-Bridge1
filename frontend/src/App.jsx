@@ -37,6 +37,9 @@ const monthLabel = (month) => {
 };
 
 function App() {
+  const [dark, setDark] = useState(() => localStorage.getItem('wealthbridge-theme') === 'dark');
+  useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; localStorage.setItem('wealthbridge-theme', dark ? 'dark' : 'light'); }, [dark]);
+  const themeToggle = <button className="theme-toggle button button-outline" onClick={() => setDark(v => !v)} aria-pressed={dark}>{dark ? 'Light mode' : 'Dark mode'}</button>;
   const [session, setSession] = useState(null);
   const [booting, setBooting] = useState(Boolean(localStorage.getItem('wealthbridge-token')));
 
@@ -58,10 +61,8 @@ function App() {
   };
 
   if (booting) return <div className="boot-screen"><div className="spinner" /><span>Loading your workspace…</span></div>;
-  if (!session) return <AuthPage onAuthenticated={onAuthenticated} />;
-  return session.role === 'admin'
-    ? <AdminPanel user={session} onLogout={logout} />
-    : <UserPortal user={session} onLogout={logout} />;
+  if (!session) return <>{themeToggle}<AuthPage onAuthenticated={onAuthenticated} /></>;
+  return <>{themeToggle}{session.role === 'admin' ? <AdminPanel user={session} onLogout={logout} /> : <UserPortal user={session} onLogout={logout} />}</>;
 }
 
 function AuthPage({ onAuthenticated }) {
