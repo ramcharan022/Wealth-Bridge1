@@ -116,6 +116,7 @@ function AuthPage({ onAuthenticated }) {
   const [error, setError] = useState('');
   const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
   const [emailChallenge, setEmailChallenge] = useState(null);
+  const [optionalEmailOtp, setOptionalEmailOtp] = useState(false);
   const [emailNotice, setEmailNotice] = useState('');
   const [resendUntil, setResendUntil] = useState(0);
   const [expiresAt, setExpiresAt] = useState(0);
@@ -171,7 +172,7 @@ function AuthPage({ onAuthenticated }) {
       const result = await api(path, {
         method: 'POST',
         body: !isRegister
-          ? { email, password: form.password, ...(requiresTwoFactor ? { otp } : {}) }
+          ? { email, password: form.password, emailOtp: !requiresTwoFactor && email.endsWith('@gmail.com') && optionalEmailOtp, ...(requiresTwoFactor ? { otp } : {}) }
           : {
               name: form.name,
               email,
@@ -219,6 +220,7 @@ function AuthPage({ onAuthenticated }) {
             {!requiresTwoFactor && !emailChallenge && <><label>{t('email')}<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={adminAccess ? 'you@admin.com' : isRegister ? 'you@gmail.com' : 'Your registered email'} /></label>
             <label>{t('password')}<input required type="password" minLength={8} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} /></label></>}
 
+            {!isRegister && !adminAccess && !requiresTwoFactor && !emailChallenge && !form.email.toLowerCase().endsWith('@admin.com') && <div className="security-note"><label style={{display:'flex', alignItems:'center', gap:10}}><input type="checkbox" style={{width:18,height:18,minHeight:0,flexShrink:0}} checked={optionalEmailOtp} disabled={busy} onChange={e => setOptionalEmailOtp(e.target.checked)} />{t("Use email verification for extra security (optional)")}</label><small>{t("Leave unchecked to sign in with your email and password.")}</small></div>}
             {emailChallenge && <><p className="otp-account">{t("Signing in as")} {form.email}</p><label>{t("Six-digit email code")}<input autoFocus required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={e => setOtp(e.target.value.replace(/[^0-9]/g, ''))} /></label><p>{expiryRemaining > 0 ? t("Code expires in")+" " + Math.floor(expiryRemaining / 60) + ':' + String(expiryRemaining % 60).padStart(2, '0') : t("Code expired. Request a new code.")}</p>{emailNotice && <p role="status">{t(emailNotice)}</p>}<button type="button" className="button button-outline" disabled={busy || resendRemaining > 0} onClick={resendEmailCode}>{resendRemaining > 0 ? t("Resend in")+" " + resendRemaining + 's' : t("Resend OTP")}</button></>}
             {!isRegister && requiresTwoFactor && <><p>{t("Signing in as")} {form.email}</p><label>{recoveryMode ? t("Recovery code") : t("Six-digit authenticator code")}<input key={recoveryMode ? 'recovery' : 'otp'} autoFocus required autoComplete="one-time-code" inputMode={recoveryMode ? 'text' : 'numeric'} pattern={recoveryMode ? '[A-Fa-f0-9]{24}' : '[0-9]{6}'} maxLength={recoveryMode ? 24 : 6} value={otp} onChange={e => setOtp(e.target.value.trim())} /></label><button type="button" className="button button-outline" disabled={busy} onClick={() => {setRecoveryMode(!recoveryMode);setOtp('');setError('');}}>{recoveryMode ? t("Use authenticator code") : t("Use recovery code")}</button><button type="button" className="button button-outline" disabled={busy} aria-expanded={recoveryHelp} onClick={() => setRecoveryHelp(!recoveryHelp)}>Lost access to Authenticator?</button>{recoveryHelp && <div role="status"><p>Use an unused recovery code saved during setup. After signing in, open Account security to disable and set up 2FA again. Disabling requires your password and another unused recovery code or valid authenticator code.</p><p>If you have neither, contact the account administrator for identity-verified recovery. There is no automatic reset or password-only bypass.</p></div>}</>}
             {error && <div className="inline-error" role="alert">{t(error)}</div>}
