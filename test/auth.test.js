@@ -230,3 +230,56 @@ test('2FA login requires a valid unused second factor before issuing a session',
     assert.equal(replay.headers.get('set-cookie'), null);
   } finally { User.updateOne = originalUpdate; }
 });
+
+test('approval requires verified documents and applicant consent', async () => {
+  User.findById = () => ({ select: async () => ({ _id: 'admin-id', role: 'admin', status: 'active' }) });
+  let saved = false;
+  Application.findById = async () => ({
+    status: 'Bank Review', documents: [{ status: 'Verified' }],
+    consent: { state: 'Pending' }, save: async () => { saved = true; }
+  });
+  const response = await request('/api/admin/applications/application-id/status', makeToken('admin-id'), {
+    method: 'PATCH', body: JSON.stringify({ status: 'Approved' })
+  });
+  assert.equal(response.status, 409);
+  assert.equal(saved, false);
+});
+
+test('verification cannot be requested before bank review', async () => {
+  User.findById = () => ({ select: async () => ({ _id: 'admin-id', role: 'admin', status: 'active' }) });
+  Application.findById = () => ({ populate: async () => ({ status: 'Submitted', documents: [] }) });
+  const response = await request('/api/admin/applications/application-id/verification', makeToken('admin-id'), {
+    method: 'POST', body: '{}'
+  });
+  assert.equal(response.status, 409);
+});
+
+test('OTP confirmation is scoped to owner, pending request, terms and expiry', async () => {
+  User.findById = () => ({ select: async () => ({ _id: 'user-id', role: 'user', status: 'active', email: 'person@gmail.com' }) });
+  const originalFind = Application.findOneAndUpdate;
+  const originalUpdate = Application.updateOne;
+  const id = '507f1f77bcf86cd799439011';
+  const requestId = '12345678-1234-1234-1234-123456789abc';
+  const termsDigest = 'a'.repeat(64);
+  let filter;
+  try {
+    Application.findOneAndUpdate = async query => { filter = query; return null; };
+    Application.updateOne = async () => ({ modifiedCount: 0 });
+    const response = await request('/api/applications/' + id + '/verification/confirm', makeToken('user-id'), {
+      method: 'POST', body: JSON.stringify({ requestId, termsDigest, code: '123456', accepted: true })
+    });
+    assert.equal(response.status, 400);
+    assert.equal(filter.applicant, 'user-id');
+    assert.equal(filter._id, id);
+    assert.equal(filter.status, 'Bank Review');
+    assert.equal(filter['consent.state'], 'Pending');
+    assert.equal(filter['consent.requestId'], requestId);
+    assert.equal(filter['consent.termsDigest'], termsDigest);
+    assert.equal(filter['consent.otpAttempts'].$lt, 5);
+    assert.ok(filter['consent.otpExpiresAt'].$gt instanceof Date);
+    assert.match(filter['consent.otpDigest'], /^[a-f0-9]{64}$/);
+  } finally {
+    Application.findOneAndUpdate = originalFind;
+    Application.updateOne = originalUpdate;
+  }
+});
