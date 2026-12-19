@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const { Application, User, LoanProduct, InvestmentScheme, InsurancePlan, ActivityLog } = require('../models');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
@@ -22,6 +23,8 @@ const transitions = {
   Rejected: [],
   Disbursed: []
 };
+const documentsVerified = (application) => application.documents.length > 0 &&
+  application.documents.every(document => document.status === 'Verified');
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const dateRange = (query) => {
   const range = {};
@@ -261,6 +264,47 @@ router.get('/applications/:id', asyncHandler(async (req, res) => {
   res.json({ success: true, data: application });
 }));
 
+router.post('/applications/:id/verification', asyncHandler(async (req, res) => {
+  const application = await Application.findById(req.params.id).populate('product');
+  if (!application) return res.status(404).json({ success: false, message: 'Application not found.' });
+  if (application.status !== 'Bank Review' || !documentsVerified(application)) {
+    return res.status(409).json({ success: false, message: 'Move to bank review and verify all documents first.' });
+  }
+  if (['Pending', 'Verified'].includes(application.consent?.state)) {
+    return res.status(409).json({ success: false, message: 'A verification request already exists.' });
+  }
+  const product = application.product;
+  if (!product) return res.status(409).json({ success: false, message: 'A valid financial product is required.' });
+  const terms = {
+    category: application.category,
+    productId: String(product._id),
+    productType: product.type,
+    amount: application.amount,
+    interestRate: product.interestRate ?? null,
+    tenureMonths: product.tenureMonths ?? null,
+    processingFee: product.processingFee ?? null,
+    premiumBase: product.premiumBase ?? null,
+    coverageAmount: product.coverageAmount ?? null,
+    lockInYears: product.lockInYears ?? null,
+    riskLevel: product.riskLevel ?? null,
+    waitingPeriodMonths: product.waitingPeriodMonths ?? null
+  };
+  application.consent = {
+    state: 'Pending',
+    requestId: crypto.randomUUID(),
+    requestedAt: new Date(),
+    requestedBy: req.user._id,
+    terms,
+    termsDigest: crypto.createHash('sha256').update(JSON.stringify(terms)).digest('hex')
+  };
+  await application.save();
+  await Promise.allSettled([
+    recordActivity(req.user, 'application.verification-requested', 'application', application._id, { requestId: application.consent.requestId }),
+    notifyUser(application.applicant, 'Please review your financial application terms and confirm your consent.', 'info', application._id, req.app.get('io'))
+  ]);
+  res.json({ success: true, data: application });
+}));
+
 router.patch('/applications/:id/status', asyncHandler(async (req, res) => {
   const { status, remarks = '' } = req.body || {};
   const application = await Application.findById(req.params.id);
@@ -273,6 +317,9 @@ router.patch('/applications/:id/status', asyncHandler(async (req, res) => {
   }
   if (typeof remarks !== 'string' || remarks.length > 2000) {
     return res.status(400).json({ success: false, message: 'Remarks must be 2,000 characters or fewer.' });
+  }
+  if (status === 'Approved' && (!documentsVerified(application) || application.consent?.state !== 'Verified')) {
+    return res.status(409).json({ success: false, message: 'Verified documents and user consent are required before approval.' });
   }
   const previousStatus = application.status;
   application.status = status;
@@ -315,6 +362,12 @@ router.patch('/applications/:id/documents/:documentId', asyncHandler(async (req,
   const document = application.documents.id(req.params.documentId);
   if (!document) return res.status(404).json({ success: false, message: 'Document not found.' });
 
+  if (['Approved', 'Rejected', 'Disbursed'].includes(application.status)) {
+    return res.status(409).json({ success: false, message: 'Document review is closed for this application.' });
+  }
+  if (['Pending', 'Verified'].includes(application.consent?.state)) {
+    application.consent = { state: 'Not Requested' };
+  }
   const currentStatus = application.status;
   if (currentStatus === 'Submitted') {
     application.status = 'Documents Under Review';
