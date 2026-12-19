@@ -288,13 +288,18 @@ router.post('/applications/:id/verification', asyncHandler(async (req, res) => {
   if (application.status !== 'Bank Review' || !documentsVerified(application)) {
     return res.status(409).json({ success: false, message: 'Move to bank review and verify all documents first.' });
   }
-  if (['Pending', 'Verified'].includes(application.consent?.state)) {
+  const reissue = req.body?.reissue === true;
+  if (application.consent?.state === 'Verified' || (application.consent?.state === 'Pending' && !reissue)) {
     return res.status(409).json({ success: false, message: 'A verification request already exists.' });
   }
   const product = application.product;
-  if (!product) return res.status(409).json({ success: false, message: 'A valid financial product is required.' });
+  if (!product || product.active === false) return res.status(409).json({ success: false, message: 'A valid financial product is required.' });
   const terms = snapshotTerms(application, product);
+  if (application.consent?.state === 'Pending') {
+    application.consentHistory.push({ action: 'superseded', actor: req.user._id, requestId: application.consent.requestId, termsDigest: application.consent.termsDigest });
+  }
   application.consent = {
+    otpAttempts: 0, otpSends: 0,
     state: 'Pending',
     requestId: crypto.randomUUID(),
     requestedAt: new Date(),
