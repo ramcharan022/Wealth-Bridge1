@@ -1,3 +1,4 @@
+import i18n from './language.js';
 export async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
   headers.set('X-WealthBridge-Request', '1');
@@ -10,7 +11,7 @@ export async function api(path, options = {}) {
   const contentType = response.headers.get('content-type') || '';
   if (!response.ok) {
     const body = contentType.includes('application/json') ? await response.json() : null;
-    throw new Error(body?.message || `Request failed (${response.status}).`);
+    throw new Error(body?.message ? i18n.t(body.message,{defaultValue:body.message}) : i18n.t('Request failed ({{status}}).',{status:response.status}));
   }
   if (response.status === 204) return null;
   return contentType.includes('application/json') ? response.json() : response;
