@@ -125,6 +125,9 @@ app.use((error, _req, res, _next) => {
   if (error.message && error.message.startsWith('Documents must be')) {
     return res.status(400).json({ success: false, message: error.message });
   }
+  if (error.name === 'VersionError') {
+    return res.status(409).json({ success: false, message: 'Application changed during review. Refresh and retry.' });
+  }
   if (error.name === 'ValidationError') {
     return res.status(400).json({ success: false, message: 'Request validation failed.' });
   }
