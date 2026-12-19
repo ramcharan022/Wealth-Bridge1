@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const jwt = require('jsonwebtoken');
 
+process.env.EMAIL_ENABLED = 'false';
 process.env.JWT_SECRET = 'unit-test-secret-that-is-long-enough-for-jwt-signing';
 const { app } = require('../server');
 const { ActivityLog, Application, Notification, User } = require('../models');
@@ -275,6 +276,7 @@ test('OTP confirmation is scoped to owner, pending request, terms and expiry', a
     assert.equal(filter['consent.state'], 'Pending');
     assert.equal(filter['consent.requestId'], requestId);
     assert.equal(filter['consent.termsDigest'], termsDigest);
+    assert.equal(filter['consent.otpEmail'], 'person@gmail.com');
     assert.equal(filter['consent.otpAttempts'].$lt, 5);
     assert.ok(filter['consent.otpExpiresAt'].$gt instanceof Date);
     assert.match(filter['consent.otpDigest'], /^[a-f0-9]{64}$/);
@@ -282,4 +284,49 @@ test('OTP confirmation is scoped to owner, pending request, terms and expiry', a
     Application.findOneAndUpdate = originalFind;
     Application.updateOne = originalUpdate;
   }
+});
+
+test('OTP send enforces cooldown and cleans up failed delivery', async () => {
+  User.findById = () => ({ select: async () => ({ _id: 'user-id', role: 'user', status: 'active', email: 'person@gmail.com' }) });
+  const originalFind = Application.findOneAndUpdate;
+  const originalUpdate = Application.updateOne;
+  const otp = require('../utils/applicationOtp');
+  const originalDeliver = otp.deliver;
+  const id = '507f1f77bcf86cd799439011';
+  const requestId = '12345678-1234-1234-1234-123456789abc';
+  let filter, update, cleanup;
+  try {
+    Application.findOneAndUpdate = async (q, u) => { filter = q; update = u; return { _id: id }; };
+    Application.updateOne = async (q, u) => { cleanup = { q, u }; return { modifiedCount: 1 }; };
+    otp.deliver = async () => { throw new Error('Simulated SMTP failure'); };
+    const send = () => request('/api/applications/' + id + '/verification/send', makeToken('user-id'), {
+      method: 'POST', body: JSON.stringify({ requestId })
+    });
+    assert.equal((await send()).status, 503);
+    assert.equal(filter.applicant, 'user-id');
+    assert.equal(filter['consent.state'], 'Pending');
+    assert.ok(filter.$or[1]['consent.otpSentAt'].$lte instanceof Date);
+    assert.equal(update.$set['consent.otpEmail'], 'person@gmail.com');
+    assert.equal(cleanup.q['consent.otpDigest'], update.$set['consent.otpDigest']);
+    assert.equal(cleanup.u.$unset['consent.otpDigest'], '');
+    assert.equal(cleanup.u.$unset['consent.otpEmail'], '');
+    Application.findOneAndUpdate = async () => null;
+    assert.equal((await send()).status, 409);
+  } finally {
+    Application.findOneAndUpdate = originalFind;
+    Application.updateOne = originalUpdate;
+    otp.deliver = originalDeliver;
+  }
+});
+
+test('OTP confirmation rejects malformed codes before database mutation', async () => {
+  User.findById = () => ({ select: async () => ({ _id: 'user-id', role: 'user', status: 'active' }) });
+  const originalFind = Application.findOneAndUpdate;
+  try {
+    Application.findOneAndUpdate = async () => { assert.fail('Malformed code must not reach database'); };
+    const response = await request('/api/applications/507f1f77bcf86cd799439011/verification/confirm', makeToken('user-id'), {
+      method: 'POST', body: JSON.stringify({ requestId: '12345678-1234-1234-1234-123456789abc', code: 'abc', accepted: true })
+    });
+    assert.equal(response.status, 400);
+  } finally { Application.findOneAndUpdate = originalFind; }
 });
