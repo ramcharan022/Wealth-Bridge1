@@ -251,13 +251,14 @@ router.post('/:id/verification/confirm', requireAuth, validConsentRequest, async
   }
   const digest = applicationOtp.digest(req.params.id, req.body.requestId, req.body.code);
   const application = await Application.findOneAndUpdate({ ...filter, 'consent.otpDigest': digest },
-    { $set: { 'consent.state': 'Verified', 'consent.verifiedAt': new Date() },
+    { $set: { 'consent.state': 'Verified', 'consent.verifiedAt': new Date(), 'consent.verifiedEmail': req.user.email },
       $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '' }, $inc: { __v: 1 } }, { new: true });
   if (!application) {
     await Application.updateOne({ ...filter, 'consent.otpDigest': { $exists: true, $ne: digest } },
       { $inc: { 'consent.otpAttempts': 1, __v: 1 } });
     return res.status(400).json({ success: false, message: 'Invalid or expired code, changed terms, or attempt limit reached.' });
   }
+  await require('../models').User.updateOne({ _id: req.user._id, email: req.user.email, role: 'user' }, { $set: { isVerified: true } });
   await Promise.allSettled([
     notifyAdmins('Applicant confirmed financial application terms. Final review is required.', application._id, req.app.get('io')),
     notifyUser(req.user._id, 'Your application consent was verified.', 'success', application._id, req.app.get('io'))
