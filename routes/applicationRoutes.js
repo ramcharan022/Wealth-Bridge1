@@ -221,13 +221,14 @@ const validConsentRequest = (req, res, next) => {
 
 router.post('/:id/verification/send', requireAuth, validConsentRequest, asyncHandler(async (req, res) => {
   const now = new Date();
-  const challenge = applicationOtp.generate(req.params.id, req.body.requestId);
+  const challenge = applicationOtp.generate(req.params.id.toLowerCase(), req.body.requestId);
   const application = await Application.findOneAndUpdate({
     ...consentFilter(req),
     $or: [{ 'consent.otpSentAt': { $exists: false } }, { 'consent.otpSentAt': { $lte: new Date(now.getTime() - 60000) } }],
     $and: [{ $or: [{ 'consent.otpAttempts': { $lt: 5 } }, { 'consent.otpAttempts': { $exists: false } }] }]
   }, { $set: {
     'consent.otpDigest': challenge.digest,
+    'consent.otpEmail': req.user.email,
     'consent.otpSentAt': now,
     'consent.otpExpiresAt': new Date(now.getTime() + 300000)
   }, $inc: { __v: 1 }, $push: { consentHistory: consentEvent(req, 'otp-requested') } }, { new: true });
@@ -236,7 +237,7 @@ router.post('/:id/verification/send', requireAuth, validConsentRequest, asyncHan
     await applicationOtp.deliver(req.user.email, challenge.code);
   } catch (_error) {
     await Application.updateOne({ ...consentFilter(req), 'consent.otpDigest': challenge.digest },
-      { $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '' }, $inc: { __v: 1 }, $push: { consentHistory: consentEvent(req, 'otp-delivery-failed') } });
+      { $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '', 'consent.otpEmail': '' }, $inc: { __v: 1 }, $push: { consentHistory: consentEvent(req, 'otp-delivery-failed') } });
     return res.status(503).json({ success: false, message: 'Email delivery unavailable. Try again later.' });
   }
   res.json({ success: true, message: 'Confirmation code sent. Valid for five minutes.' });
@@ -247,21 +248,21 @@ router.post('/:id/verification/confirm', requireAuth, validConsentRequest, async
     return res.status(400).json({ success: false, message: 'Enter the six-digit code and accept the terms.' });
   }
   const filter = { ...consentFilter(req), 'consent.otpExpiresAt': { $gt: new Date() },
-    'consent.otpAttempts': { $lt: 5 }, 'consent.termsDigest': req.body.termsDigest };
+    'consent.otpAttempts': { $lt: 5 }, 'consent.otpEmail': req.user.email, 'consent.termsDigest': req.body.termsDigest };
   if (typeof req.body.termsDigest !== 'string' || !/^[a-f0-9]{64}$/.test(req.body.termsDigest)) {
     return res.status(400).json({ success: false, message: 'Review the current application terms.' });
   }
-  const digest = applicationOtp.digest(req.params.id, req.body.requestId, req.body.code);
+  const digest = applicationOtp.digest(req.params.id.toLowerCase(), req.body.requestId, req.body.code);
   const application = await Application.findOneAndUpdate({ ...filter, 'consent.otpDigest': digest },
     { $set: { 'consent.state': 'Verified', 'consent.verifiedAt': new Date(), 'consent.verifiedEmail': req.user.email },
-      $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '' }, $inc: { __v: 1 }, $push: { consentHistory: consentEvent(req, 'confirmed') } }, { new: true });
+      $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '', 'consent.otpEmail': '' }, $inc: { __v: 1 }, $push: { consentHistory: consentEvent(req, 'confirmed') } }, { new: true });
   if (!application) {
     await Application.updateOne({ ...filter, 'consent.otpDigest': { $exists: true, $ne: digest } },
       { $inc: { 'consent.otpAttempts': 1, __v: 1 }, $push: { consentHistory: consentEvent(req, 'incorrect-code') } });
     return res.status(400).json({ success: false, message: 'Invalid or expired code, changed terms, or attempt limit reached.' });
   }
-  await require('../models').User.updateOne({ _id: req.user._id, email: req.user.email, role: 'user' }, { $set: { isVerified: true } });
   await Promise.allSettled([
+    require('../models').User.updateOne({ _id: req.user._id, email: req.user.email, role: 'user' }, { $set: { isVerified: true } }),
     notifyAdmins('Applicant confirmed financial application terms. Final review is required.', application._id, req.app.get('io')),
     notifyUser(req.user._id, 'Your application consent was verified.', 'success', application._id, req.app.get('io'))
   ]);
@@ -271,7 +272,7 @@ router.post('/:id/verification/confirm', requireAuth, validConsentRequest, async
 router.post('/:id/verification/decline', requireAuth, validConsentRequest, asyncHandler(async (req, res) => {
   const application = await Application.findOneAndUpdate(consentFilter(req),
     { $set: { 'consent.state': 'Declined', 'consent.declinedAt': new Date() },
-      $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '' }, $inc: { __v: 1 }, $push: { consentHistory: consentEvent(req, 'declined') } }, { new: true });
+      $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '', 'consent.otpEmail': '' }, $inc: { __v: 1 }, $push: { consentHistory: consentEvent(req, 'declined') } }, { new: true });
   if (!application) return res.status(409).json({ success: false, message: 'Verification request unavailable.' });
   await Promise.allSettled([notifyAdmins('Applicant declined the financial application terms.', application._id, req.app.get('io'))]);
   res.json({ success: true, message: 'Application terms declined.' });
