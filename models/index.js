@@ -136,7 +136,11 @@ const applicationSchema = new Schema({
     terms: { type: Schema.Types.Mixed },
     termsDigest: String,
     verifiedAt: Date,
-    declinedAt: Date
+    declinedAt: Date,
+    otpDigest: { type: String, select: false },
+    otpExpiresAt: Date,
+    otpSentAt: Date,
+    otpAttempts: { type: Number, default: 0 }
   },
   officerRemarks: { type: String, default: '' },
   submittedAt: { type: Date, default: Date.now },
