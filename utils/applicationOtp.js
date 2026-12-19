@@ -27,8 +27,8 @@ async function deliver(email, code, purpose = 'application') {
   });
   await transport.sendMail({
     from: process.env.SMTP_FROM, to: email,
-    subject: purpose === 'account' ? 'WealthBridge email verification code' : 'WealthBridge application confirmation code',
-    text: purpose === 'account' ? 'Your account email verification code is ' + code + '. It expires in five minutes. Never share this code.' : 'Your application confirmation code is ' + code + '. It expires in five minutes. Only enter it in WealthBridge if you agree to the application terms. Never share this code with an administrator or anyone else.'
+    subject: purpose === 'login' ? 'WealthBridge login verification code' : purpose === 'account' ? 'WealthBridge email verification code' : 'WealthBridge application confirmation code',
+    text: purpose === 'login' ? 'Your WealthBridge login code is ' + code + '. It expires in five minutes. Never share this code. If you did not request it, ignore this email.' : purpose === 'account' ? 'Your account email verification code is ' + code + '. It expires in five minutes. Never share this code.' : 'Your application confirmation code is ' + code + '. It expires in five minutes. Only enter it in WealthBridge if you agree to the application terms. Never share this code with an administrator or anyone else.'
   });
 }
 
