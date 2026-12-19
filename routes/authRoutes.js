@@ -200,12 +200,23 @@ router.post('/email-verification/send', requireAuth, asyncHandler(async (req, re
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
   const digest = accountDigest(req.user, code);
   const owner = { _id: req.user._id, email: req.user.email, role: 'user', status: 'active', isVerified: { $ne: true } };
-  const result = await User.updateOne({ ...owner, $or: [
+  // Reserve each send atomically, with a one-hour window starting at the first send.
+  const cutoff = new Date(now.getTime() - 3600000);
+  const cooldown = { $or: [
     { emailVerificationSentAt: { $exists: false } },
     { emailVerificationSentAt: { $lte: new Date(now.getTime() - 60000) } }
-  ] }, { $set: { emailVerificationDigest: digest, emailVerificationSentAt: now,
-    emailVerificationExpiresAt: new Date(now.getTime() + 300000), emailVerificationAttempts: 0 } });
-  if (!result.modifiedCount) return res.status(409).json({ message: 'Already verified or resend cooldown active.' });
+  ] };
+  const fields = { emailVerificationDigest: digest, emailVerificationSentAt: now,
+    emailVerificationExpiresAt: new Date(now.getTime() + 300000), emailVerificationAttempts: 0 };
+  let result = await User.updateOne({ ...owner, $and: [cooldown, { $or: [
+    { emailVerificationWindowAt: { $exists: false } },
+    { emailVerificationWindowAt: { $lte: cutoff } }
+  ] }] }, { $set: { ...fields, emailVerificationWindowAt: now, emailVerificationSends: 1 } });
+  if (!result.modifiedCount) {
+    result = await User.updateOne({ ...owner, ...cooldown, emailVerificationWindowAt: { $gt: cutoff },
+      emailVerificationSends: { $lt: 5 } }, { $set: fields, $inc: { emailVerificationSends: 1 } });
+  }
+  if (!result.modifiedCount) return res.status(409).json({ message: 'Already verified, resend cooldown active, or hourly limit reached. Try again later.' });
   try { await emailOtp.deliver(req.user.email, code, 'account'); }
   catch (_) {
     await User.updateOne({ ...owner, emailVerificationDigest: digest }, { $unset: { emailVerificationDigest: '', emailVerificationExpiresAt: '' } });
