@@ -141,6 +141,7 @@ const applicationSchema = new Schema({
     otpDigest: { type: String, select: false },
     otpExpiresAt: Date,
     otpSentAt: Date,
+    otpEmail: { type: String, select: false },
     otpAttempts: { type: Number, default: 0 }
   },
   consentHistory: [{
