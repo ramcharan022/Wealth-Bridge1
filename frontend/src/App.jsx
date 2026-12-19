@@ -110,6 +110,7 @@ function FinanceArtwork() {
 function AuthPage({ onAuthenticated }) {
   const { t } = useTranslation();
   const [mode, setMode] = useState('login');
+  const [accountType, setAccountType] = useState('user');
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -145,13 +146,15 @@ function AuthPage({ onAuthenticated }) {
   const [recoveryMode, setRecoveryMode] = useState(false);
   const [recoveryHelp, setRecoveryHelp] = useState(false);
   const resetChallenge = () => { setEmailChallenge(null); setEmailNotice(''); setRequiresTwoFactor(false); setOtp(''); setRecoveryMode(false); setRecoveryHelp(false); setError(''); setForm(previous => ({ ...previous, password: '' })); };
-  const isRegister = mode === 'register';
+  const isRegister = mode === 'register' && accountType === 'user';
+  const adminAccess = mode === 'register' && accountType === 'admin';
 
   const submit = async (event) => {
     event.preventDefault();
     setError('');
     const email = form.email.trim().toLowerCase();
     const expectedDomain = '@gmail.com';
+    if (adminAccess && !/^[^\s@]+@admin\.com$/i.test(email)) { setError('Use your authorized @admin.com email.'); return; }
     if (isRegister ? !email.endsWith(expectedDomain) : !/^[^\s@]+@(gmail|admin)\.com$/i.test(email)) {
       setError(isRegister ? `Use an ${expectedDomain} email address for this account type.` : 'Use your registered @gmail.com or @admin.com email.');
       return;
@@ -162,12 +165,12 @@ function AuthPage({ onAuthenticated }) {
         const result = await api('/auth/login/verify-otp', { method: 'POST', body: { email, challenge: emailChallenge, code: otp } });
         resetChallenge(); onAuthenticated(result); return;
       }
-      const path = mode === 'login'
+      const path = !isRegister
         ? '/auth/login'
         : '/auth/register';
       const result = await api(path, {
         method: 'POST',
-        body: mode === 'login'
+        body: !isRegister
           ? { email, password: form.password, ...(requiresTwoFactor ? { otp } : {}) }
           : {
               name: form.name,
@@ -206,9 +209,14 @@ function AuthPage({ onAuthenticated }) {
             <h2>{emailChallenge ? t("Check your Gmail") : requiresTwoFactor ? t("Verify your identity") : isRegister ? t('registerHeading') : t('signInHeading')}</h2>
             <p>{emailChallenge ? t("Enter the six-digit code sent to your registered email.") : requiresTwoFactor ? t("Complete your second security check to sign in.") : isRegister ? t('Create your user account') : t('enterCredentials')}</p>
           </div>
+          {mode === 'register' && !requiresTwoFactor && !emailChallenge && <div className="account-switch" role="group" aria-label="Account type">
+            <button type="button" className={accountType === 'user' ? 'selected' : ''} onClick={() => { setAccountType('user'); setError(''); setForm({ name: '', email: '', password: '' }); }}>{t('user')}</button>
+            <button type="button" className={accountType === 'admin' ? 'selected' : ''} onClick={() => { setAccountType('admin'); setError(''); setForm({ name: '', email: '', password: '' }); }}>{t('admin')}</button>
+          </div>}
+          {adminAccess && !requiresTwoFactor && <p className="security-note">{t('Sign in with your authorized administrator account. Contact your administrator if you need access.')}</p>}
           <form onSubmit={submit} className="form-stack">
             {isRegister && <label>{t('fullName')}<input required minLength="2" maxLength="120" autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
-            {!requiresTwoFactor && !emailChallenge && <><label>{t('email')}<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={isRegister ? 'you@gmail.com' : 'Your registered email'} /></label>
+            {!requiresTwoFactor && !emailChallenge && <><label>{t('email')}<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={adminAccess ? 'you@admin.com' : isRegister ? 'you@gmail.com' : 'Your registered email'} /></label>
             <label>{t('password')}<input required type="password" minLength={8} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} /></label></>}
 
             {emailChallenge && <><p className="otp-account">{t("Signing in as")} {form.email}</p><label>{t("Six-digit email code")}<input autoFocus required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={e => setOtp(e.target.value.replace(/[^0-9]/g, ''))} /></label><p>{expiryRemaining > 0 ? t("Code expires in")+" " + Math.floor(expiryRemaining / 60) + ':' + String(expiryRemaining % 60).padStart(2, '0') : t("Code expired. Request a new code.")}</p>{emailNotice && <p role="status">{t(emailNotice)}</p>}<button type="button" className="button button-outline" disabled={busy || resendRemaining > 0} onClick={resendEmailCode}>{resendRemaining > 0 ? t("Resend in")+" " + resendRemaining + 's' : t("Resend OTP")}</button></>}
@@ -216,7 +224,7 @@ function AuthPage({ onAuthenticated }) {
             {error && <div className="inline-error" role="alert">{t(error)}</div>}
             <button type="submit" className="button button-primary button-wide" disabled={busy || (Boolean(emailChallenge) && (otp.length !== 6 || expiryRemaining === 0))}>{busy ? t('wait') : (requiresTwoFactor || emailChallenge) ? t("Verify and sign in") : isRegister ? t('createAccount') : t('signIn')}<ArrowRight size={17} /></button>
           </form>
-          {(requiresTwoFactor || emailChallenge) ? <button type="button" className="button button-outline" disabled={busy} onClick={resetChallenge}>{t("Back to sign in")}</button> : <p className="auth-switch">{isRegister ? t("Already have an account?") : t("New to WealthBridge?")} <button type="button" onClick={() => { setMode(isRegister ? 'login' : 'register'); setError(''); setRequiresTwoFactor(false); setOtp(''); }}>{isRegister ? t('signIn') : t('createAccount')}</button></p>}
+          {(requiresTwoFactor || emailChallenge) ? <button type="button" className="button button-outline" disabled={busy} onClick={resetChallenge}>{t("Back to sign in")}</button> : <p className="auth-switch">{mode === 'register' ? t("Already have an account?") : t("New to WealthBridge?")} <button type="button" onClick={() => { setMode(mode === 'register' ? 'login' : 'register'); setAccountType('user'); setError(''); setRequiresTwoFactor(false); setOtp(''); }}>{mode === 'register' ? t('signIn') : t('createAccount')}</button></p>}
 
         </div>
       </section>
