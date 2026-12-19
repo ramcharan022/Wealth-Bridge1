@@ -110,10 +110,37 @@ function AuthPage({ onAuthenticated }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
+  const [emailChallenge, setEmailChallenge] = useState(null);
+  const [emailNotice, setEmailNotice] = useState('');
+  const [resendUntil, setResendUntil] = useState(0);
+  const [expiresAt, setExpiresAt] = useState(0);
+  const [clock, setClock] = useState(Date.now());
+  useEffect(() => {
+    if (!emailChallenge) return;
+    const timer = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [emailChallenge]);
+  const resendRemaining = Math.max(0, Math.ceil((resendUntil - clock) / 1000));
+  const expiryRemaining = Math.max(0, Math.ceil((expiresAt - clock) / 1000));
+  const acceptEmailChallenge = result => {
+    const now = Date.now();
+    setClock(now); setEmailChallenge(result.challenge); setOtp('');
+    setResendUntil(now + result.resendAfter * 1000);
+    setExpiresAt(now + result.expiresIn * 1000);
+    setEmailNotice('Code sent. Check your Gmail inbox or spam folder.');
+  };
+  const resendEmailCode = async () => {
+    setBusy(true); setError(''); setEmailNotice('');
+    try {
+      const result = await api('/auth/login/resend-otp', { method: 'POST', body: { email: form.email.trim().toLowerCase(), password: form.password } });
+      acceptEmailChallenge(result);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
   const [otp, setOtp] = useState('');
   const [recoveryMode, setRecoveryMode] = useState(false);
   const [recoveryHelp, setRecoveryHelp] = useState(false);
-  const resetChallenge = () => { setRequiresTwoFactor(false); setOtp(''); setRecoveryMode(false); setRecoveryHelp(false); setError(''); setForm(previous => ({ ...previous, password: '' })); };
+  const resetChallenge = () => { setEmailChallenge(null); setEmailNotice(''); setRequiresTwoFactor(false); setOtp(''); setRecoveryMode(false); setRecoveryHelp(false); setError(''); setForm(previous => ({ ...previous, password: '' })); };
   const isRegister = mode === 'register';
 
   const submit = async (event) => {
@@ -131,6 +158,10 @@ function AuthPage({ onAuthenticated }) {
     }
     setBusy(true);
     try {
+      if (emailChallenge) {
+        const result = await api('/auth/login/verify-otp', { method: 'POST', body: { email, challenge: emailChallenge, code: otp } });
+        resetChallenge(); onAuthenticated(result); return;
+      }
       const path = mode === 'login'
         ? '/auth/login'
         : accountType === 'admin' ? '/auth/register-admin' : '/auth/register';
@@ -145,6 +176,7 @@ function AuthPage({ onAuthenticated }) {
               ...(accountType === 'admin' ? { invitationToken: form.invitationToken } : { role: 'user' })
             }
       });
+      if (result.requiresEmailOtp) { acceptEmailChallenge(result); return; }
       if (result.requiresTwoFactor) { setRequiresTwoFactor(true); setOtp(''); return; }
       setOtp('');
       onAuthenticated(result);
@@ -169,9 +201,9 @@ function AuthPage({ onAuthenticated }) {
       <section className="auth-panel">
         <div className="auth-card">
           <div className="auth-heading">
-            <span className="eyebrow">{requiresTwoFactor ? 'Security verification' : isRegister ? t('createAccount') : t('welcomeBack')}</span>
-            <h2>{requiresTwoFactor ? 'Verify your identity' : isRegister ? t('registerHeading') : t('signInHeading')}</h2>
-            <p>{requiresTwoFactor ? 'Complete your second security check to sign in.' : isRegister ? t('chooseType') : t('enterCredentials')}</p>
+            <span className="eyebrow">{emailChallenge ? 'Email login verification' : requiresTwoFactor ? 'Security verification' : isRegister ? t('createAccount') : t('welcomeBack')}</span>
+            <h2>{emailChallenge ? 'Check your Gmail' : requiresTwoFactor ? 'Verify your identity' : isRegister ? t('registerHeading') : t('signInHeading')}</h2>
+            <p>{emailChallenge ? 'Enter the six-digit code sent to your registered email.' : requiresTwoFactor ? 'Complete your second security check to sign in.' : isRegister ? t('chooseType') : t('enterCredentials')}</p>
           </div>
           {isRegister && (
             <div className="account-switch" role="group" aria-label="Account type">
@@ -181,14 +213,15 @@ function AuthPage({ onAuthenticated }) {
           )}
           <form onSubmit={submit} className="form-stack">
             {isRegister && <label>{t('fullName')}<input required minLength="2" maxLength="120" autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
-            {!requiresTwoFactor && <><label>{t('email')}<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={accountType === 'admin' ? 'you@admin.com' : 'you@gmail.com'} /></label>
+            {!requiresTwoFactor && !emailChallenge && <><label>{t('email')}<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={accountType === 'admin' ? 'you@admin.com' : 'you@gmail.com'} /></label>
             <label>{t('password')}<input required type="password" minLength={isRegister && accountType === 'admin' ? 12 : 8} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} /></label></>}
             {isRegister && accountType === 'admin' && <label>{t('invitation')}<input required value={form.invitationToken} onChange={(event) => setForm({ ...form, invitationToken: event.target.value })} placeholder="Paste the invitation token" /></label>}
+            {emailChallenge && <><p>Signing in as {form.email}</p><label>Six-digit email code<input autoFocus required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={e => setOtp(e.target.value.replace(/[^0-9]/g, ''))} /></label><p>{expiryRemaining > 0 ? 'Code expires in ' + Math.floor(expiryRemaining / 60) + ':' + String(expiryRemaining % 60).padStart(2, '0') : 'Code expired. Request a new code.'}</p>{emailNotice && <p role="status">{emailNotice}</p>}<button type="button" className="button button-outline" disabled={busy || resendRemaining > 0} onClick={resendEmailCode}>{resendRemaining > 0 ? 'Resend in ' + resendRemaining + 's' : 'Resend OTP'}</button></>}
             {!isRegister && requiresTwoFactor && <><p>Signing in as {form.email}</p><label>{recoveryMode ? 'Recovery code' : 'Six-digit authenticator code'}<input key={recoveryMode ? 'recovery' : 'otp'} autoFocus required autoComplete="one-time-code" inputMode={recoveryMode ? 'text' : 'numeric'} pattern={recoveryMode ? '[A-Fa-f0-9]{24}' : '[0-9]{6}'} maxLength={recoveryMode ? 24 : 6} value={otp} onChange={e => setOtp(e.target.value.trim())} /></label><button type="button" className="button button-outline" disabled={busy} onClick={() => {setRecoveryMode(!recoveryMode);setOtp('');setError('');}}>{recoveryMode ? 'Use authenticator code' : 'Use recovery code'}</button><button type="button" className="button button-outline" disabled={busy} aria-expanded={recoveryHelp} onClick={() => setRecoveryHelp(!recoveryHelp)}>Lost access to Authenticator?</button>{recoveryHelp && <div role="status"><p>Use an unused recovery code saved during setup. After signing in, open Account security to disable and set up 2FA again. Disabling requires your password and another unused recovery code or valid authenticator code.</p><p>If you have neither, contact the account administrator for identity-verified recovery. There is no automatic reset or password-only bypass.</p></div>}</>}
             {error && <div className="inline-error" role="alert">{error}</div>}
-            <button type="submit" className="button button-primary button-wide" disabled={busy}>{busy ? t('wait') : requiresTwoFactor ? 'Verify and sign in' : isRegister ? t('createAccount') : t('signIn')}<ArrowRight size={17} /></button>
+            <button type="submit" className="button button-primary button-wide" disabled={busy || (Boolean(emailChallenge) && (otp.length !== 6 || expiryRemaining === 0))}>{busy ? t('wait') : (requiresTwoFactor || emailChallenge) ? 'Verify and sign in' : isRegister ? t('createAccount') : t('signIn')}<ArrowRight size={17} /></button>
           </form>
-          {requiresTwoFactor ? <button type="button" className="button button-outline" disabled={busy} onClick={resetChallenge}>Back to sign in</button> : <p className="auth-switch">{isRegister ? 'Already have an account?' : 'New to WealthBridge?'} <button type="button" onClick={() => { setMode(isRegister ? 'login' : 'register'); setError(''); setRequiresTwoFactor(false); setOtp(''); }}>{isRegister ? t('signIn') : t('createAccount')}</button></p>}
+          {(requiresTwoFactor || emailChallenge) ? <button type="button" className="button button-outline" disabled={busy} onClick={resetChallenge}>Back to sign in</button> : <p className="auth-switch">{isRegister ? 'Already have an account?' : 'New to WealthBridge?'} <button type="button" onClick={() => { setMode(isRegister ? 'login' : 'register'); setError(''); setRequiresTwoFactor(false); setOtp(''); }}>{isRegister ? t('signIn') : t('createAccount')}</button></p>}
           {isRegister && accountType === 'admin' && <p className="security-note"><ShieldCheck size={14} /> Admin registration is invitation-only.</p>}
         </div>
       </section>
