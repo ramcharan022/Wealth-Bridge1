@@ -439,7 +439,9 @@ router.patch('/applications/:id/documents/:documentId', asyncHandler(async (req,
 router.get('/products/:category', asyncHandler(async (req, res) => {
   const Product = productModels[req.params.category];
   if (!Product) return res.status(400).json({ success: false, message: 'Category must be loan, investment, or insurance.' });
-  const products = await Product.find().populate('bank', 'name logo').sort({ createdAt: -1 });
+  const query = Product.find().sort({ createdAt: -1 });
+  if (Product.schema.path('bank')) query.populate('bank', 'name logo');
+  const products = await query;
   res.json({ success: true, data: products });
 }));
 
