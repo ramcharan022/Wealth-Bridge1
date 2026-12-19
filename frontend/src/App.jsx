@@ -86,6 +86,9 @@ function AuthPage({ onAuthenticated }) {
   const [error, setError] = useState('');
   const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
   const [otp, setOtp] = useState('');
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [recoveryHelp, setRecoveryHelp] = useState(false);
+  const resetChallenge = () => { setRequiresTwoFactor(false); setOtp(''); setRecoveryMode(false); setRecoveryHelp(false); setError(''); setForm(previous => ({ ...previous, password: '' })); };
   const isRegister = mode === 'register';
 
   const submit = async (event) => {
@@ -93,8 +96,8 @@ function AuthPage({ onAuthenticated }) {
     setError('');
     const email = form.email.trim().toLowerCase();
     const expectedDomain = accountType === 'admin' ? '@admin.com' : '@gmail.com';
-    if (!email.endsWith(expectedDomain)) {
-      setError(`Use an ${expectedDomain} email address for this account type.`);
+    if (isRegister ? !email.endsWith(expectedDomain) : !/^[^\s@]+@(gmail|admin)\.com$/i.test(email)) {
+      setError(isRegister ? `Use an ${expectedDomain} email address for this account type.` : 'Use your registered @gmail.com or @admin.com email.');
       return;
     }
     if (isRegister && accountType === 'admin' && !form.invitationToken.trim()) {
@@ -117,7 +120,7 @@ function AuthPage({ onAuthenticated }) {
               ...(accountType === 'admin' ? { invitationToken: form.invitationToken } : { role: 'user' })
             }
       });
-      if (result.requiresTwoFactor) { setRequiresTwoFactor(true); return; }
+      if (result.requiresTwoFactor) { setRequiresTwoFactor(true); setOtp(''); return; }
       setOtp('');
       onAuthenticated(result);
     } catch (requestError) {
@@ -141,9 +144,9 @@ function AuthPage({ onAuthenticated }) {
       <section className="auth-panel">
         <div className="auth-card">
           <div className="auth-heading">
-            <span className="eyebrow">{isRegister ? t('createAccount') : t('welcomeBack')}</span>
-            <h2>{isRegister ? t('registerHeading') : t('signInHeading')}</h2>
-            <p>{isRegister ? t('chooseType') : t('enterCredentials')}</p>
+            <span className="eyebrow">{requiresTwoFactor ? 'Security verification' : isRegister ? t('createAccount') : t('welcomeBack')}</span>
+            <h2>{requiresTwoFactor ? 'Verify your identity' : isRegister ? t('registerHeading') : t('signInHeading')}</h2>
+            <p>{requiresTwoFactor ? 'Complete your second security check to sign in.' : isRegister ? t('chooseType') : t('enterCredentials')}</p>
           </div>
           {isRegister && (
             <div className="account-switch" role="group" aria-label="Account type">
@@ -153,14 +156,14 @@ function AuthPage({ onAuthenticated }) {
           )}
           <form onSubmit={submit} className="form-stack">
             {isRegister && <label>{t('fullName')}<input required minLength="2" maxLength="120" autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
-            <label>{t('email')}<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={accountType === 'admin' ? 'you@admin.com' : 'you@gmail.com'} /></label>
-            <label>{t('password')}<input required type="password" minLength={isRegister && accountType === 'admin' ? 12 : 8} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} /></label>
+            {!requiresTwoFactor && <><label>{t('email')}<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={accountType === 'admin' ? 'you@admin.com' : 'you@gmail.com'} /></label>
+            <label>{t('password')}<input required type="password" minLength={isRegister && accountType === 'admin' ? 12 : 8} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} /></label></>}
             {isRegister && accountType === 'admin' && <label>{t('invitation')}<input required value={form.invitationToken} onChange={(event) => setForm({ ...form, invitationToken: event.target.value })} placeholder="Paste the invitation token" /></label>}
-            {!isRegister && requiresTwoFactor && <label>{t('factorCode')}<input required autoComplete="one-time-code" maxLength={24} value={otp} onChange={e => setOtp(e.target.value)} /></label>}
+            {!isRegister && requiresTwoFactor && <><p>Signing in as {form.email}</p><label>{recoveryMode ? 'Recovery code' : 'Six-digit authenticator code'}<input key={recoveryMode ? 'recovery' : 'otp'} autoFocus required autoComplete="one-time-code" inputMode={recoveryMode ? 'text' : 'numeric'} pattern={recoveryMode ? '[A-Fa-f0-9]{24}' : '[0-9]{6}'} maxLength={recoveryMode ? 24 : 6} value={otp} onChange={e => setOtp(e.target.value.trim())} /></label><button type="button" className="button button-outline" disabled={busy} onClick={() => {setRecoveryMode(!recoveryMode);setOtp('');setError('');}}>{recoveryMode ? 'Use authenticator code' : 'Use recovery code'}</button><button type="button" className="button button-outline" disabled={busy} aria-expanded={recoveryHelp} onClick={() => setRecoveryHelp(!recoveryHelp)}>Lost access to Authenticator?</button>{recoveryHelp && <div role="status"><p>Use an unused recovery code saved during setup. After signing in, open Account security to disable and set up 2FA again. Disabling requires your password and another unused recovery code or valid authenticator code.</p><p>If you have neither, contact the account administrator for identity-verified recovery. There is no automatic reset or password-only bypass.</p></div>}</>}
             {error && <div className="inline-error" role="alert">{error}</div>}
-            <button type="submit" className="button button-primary button-wide" disabled={busy}>{busy ? t('wait') : isRegister ? t('createAccount') : t('signIn')}<ArrowRight size={17} /></button>
+            <button type="submit" className="button button-primary button-wide" disabled={busy}>{busy ? t('wait') : requiresTwoFactor ? 'Verify and sign in' : isRegister ? t('createAccount') : t('signIn')}<ArrowRight size={17} /></button>
           </form>
-          <p className="auth-switch">{isRegister ? 'Already have an account?' : 'New to WealthBridge?'} <button type="button" onClick={() => { setMode(isRegister ? 'login' : 'register'); setError(''); setRequiresTwoFactor(false); setOtp(''); }}>{isRegister ? t('signIn') : t('createAccount')}</button></p>
+          {requiresTwoFactor ? <button type="button" className="button button-outline" disabled={busy} onClick={resetChallenge}>Back to sign in</button> : <p className="auth-switch">{isRegister ? 'Already have an account?' : 'New to WealthBridge?'} <button type="button" onClick={() => { setMode(isRegister ? 'login' : 'register'); setError(''); setRequiresTwoFactor(false); setOtp(''); }}>{isRegister ? t('signIn') : t('createAccount')}</button></p>}
           {isRegister && accountType === 'admin' && <p className="security-note"><ShieldCheck size={14} /> Admin registration is invitation-only.</p>}
         </div>
       </section>
