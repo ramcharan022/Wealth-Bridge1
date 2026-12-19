@@ -377,3 +377,66 @@ test('account OTP confirmation binds digest to owner and email and consumes code
     assert.equal((await confirm('123456')).status, 400);
   } finally { User.findById = previousFind; User.updateOne = previousUpdate; }
 });
+
+test('account OTP send reserves budget atomically and cleans up failed delivery', async () => {
+  const previousFind = User.findById;
+  const previousUpdate = User.updateOne;
+  const otp = require('../utils/applicationOtp');
+  const previousDeliver = otp.deliver;
+  const user = { _id: 'send-user', role: 'user', status: 'active', email: 'send@gmail.com', isVerified: false };
+  User.findById = () => ({ select: async () => user });
+  let reservation, cleanup, deliveries = 0;
+  const queries = [];
+  User.updateOne = async (filter, update) => {
+    queries.push(filter);
+    if (update.$unset) { cleanup = { filter, update }; return { modifiedCount: 1 }; }
+    if (reservation) return { modifiedCount: 0 };
+    reservation = { filter, update };
+    return { modifiedCount: 1 };
+  };
+  otp.deliver = async (email, code, purpose) => {
+    deliveries++;
+    assert.equal(email, user.email);
+    assert.match(code, /^[0-9]{6}$/);
+    assert.equal(purpose, 'account');
+    throw new Error('Simulated SMTP failure');
+  };
+  const send = () => request('/api/auth/email-verification/send', makeToken(user._id), { method: 'POST' });
+  try {
+    const results = await Promise.all([send(), send()]);
+    assert.deepEqual(results.map(r => r.status).sort(), [409, 503]);
+    assert.equal(deliveries, 1);
+    assert.equal(reservation.filter._id, user._id);
+    assert.equal(reservation.update.$set.emailVerificationSends, 1);
+    assert.equal(reservation.update.$set.emailVerificationAttempts, 0);
+    assert.equal(reservation.update.$set.emailVerificationExpiresAt - reservation.update.$set.emailVerificationSentAt, 300000);
+    assert.equal(cleanup.filter.emailVerificationDigest, reservation.update.$set.emailVerificationDigest);
+    assert.equal(cleanup.update.$unset.emailVerificationDigest, '');
+    assert.ok(queries.some(q => q.emailVerificationSends?.$lt === 5));
+  } finally {
+    User.findById = previousFind;
+    User.updateOne = previousUpdate;
+    otp.deliver = previousDeliver;
+  }
+});
+
+test('account OTP confirmation rejects expired or exhausted codes without verifying user', async () => {
+  const previousFind = User.findById;
+  const previousUpdate = User.updateOne;
+  const user = { _id: 'expired-user', role: 'user', status: 'active', email: 'expired@gmail.com', isVerified: false };
+  User.findById = () => ({ select: async () => user });
+  let calls = 0;
+  User.updateOne = async (filter, update) => {
+    calls++;
+    assert.ok(filter.emailVerificationExpiresAt.$gt instanceof Date);
+    assert.equal(filter.emailVerificationAttempts.$lt, 5);
+    assert.equal(filter.isVerified.$ne, true);
+    return { modifiedCount: 0 };
+  };
+  try {
+    const response = await request('/api/auth/email-verification/confirm', makeToken(user._id), { method: 'POST', body: JSON.stringify({ code: '123456' }) });
+    assert.equal(response.status, 400);
+    assert.equal(calls, 2);
+    assert.equal(user.isVerified, false);
+  } finally { User.findById = previousFind; User.updateOne = previousUpdate; }
+});
