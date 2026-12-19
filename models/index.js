@@ -128,6 +128,16 @@ const applicationSchema = new Schema({
     remarks: { type: String, default: '' },
     timestamp: { type: Date, default: Date.now }
   }],
+  consent: {
+    state: { type: String, enum: ['Not Requested', 'Pending', 'Verified', 'Declined'], default: 'Not Requested' },
+    requestId: String,
+    requestedAt: Date,
+    requestedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    terms: { type: Schema.Types.Mixed },
+    termsDigest: String,
+    verifiedAt: Date,
+    declinedAt: Date
+  },
   officerRemarks: { type: String, default: '' },
   submittedAt: { type: Date, default: Date.now },
   completedAt: Date
