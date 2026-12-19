@@ -20,6 +20,12 @@ const requireAuth = async (req, res, next) => {
       return res.status(401).json({ success: false, message: 'Account is unavailable.' });
     }
     if ((payload.sv ?? 0) !== (user.sessionVersion ?? 0)) return res.status(401).json({ success: false, message: 'Security settings changed. Sign in again.' });
+    const verificationAllowed = req.baseUrl === '/api/auth' &&
+      ((req.method === 'GET' && req.path === '/me') ||
+       (req.method === 'POST' && ['/email-verification/send', '/email-verification/confirm'].includes(req.path)));
+    if (user.role === 'user' && user.isVerified !== true && !verificationAllowed) {
+      return res.status(403).json({ success: false, code: 'EMAIL_VERIFICATION_REQUIRED', message: 'Verify your email address before accessing this feature.' });
+    }
     req.user = user;
     return cookie ? csrfGuard(req,res,next) : next();
   } catch (error) {
