@@ -356,11 +356,7 @@ router.patch('/applications/:id/status', asyncHandler(async (req, res) => {
   if (status === 'Approved') application.consentHistory.push({ action: 'approved', actor: req.user._id, requestId: application.consent.requestId, termsDigest: application.consent.termsDigest });
   if (['Approved', 'Rejected', 'Disbursed'].includes(status)) application.completedAt = new Date();
   await application.save();
-  await recordActivity(req.user, `application.${status.toLowerCase().replace(/\s+/g, '-')}`, 'application', application._id, {
-    previousStatus,
-    status,
-    remarks: remarks.trim()
-  });
+
   const messages = {
     'Documents Under Review': 'Your documents are under review.',
     'Bank Review': 'Your application has moved to bank review.',
@@ -368,7 +364,12 @@ router.patch('/applications/:id/status', asyncHandler(async (req, res) => {
     Rejected: `Your application has been rejected.${remarks.trim() ? ` Reason: ${remarks.trim()}` : ''}`,
     Disbursed: 'Your application has been disbursed.'
   };
-  await notifyUser(application.applicant, messages[status], status === 'Rejected' ? 'error' : 'success', application._id, req.app.get('io'));
+  // The state is already committed; a notification failure must not report it as unsaved.
+  const effects = await Promise.allSettled([
+    recordActivity(req.user, `application.${status.toLowerCase().replace(/\s+/g, '-')}`, 'application', application._id, { previousStatus, status, remarks: remarks.trim() }),
+    notifyUser(application.applicant, messages[status], status === 'Rejected' ? 'error' : 'success', application._id, req.app.get('io'))
+  ]);
+  if (effects.some(effect => effect.status === 'rejected')) console.error('Application status side effect failed:', String(application._id));
   res.json({ success: true, data: application });
 }));
 
