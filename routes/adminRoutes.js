@@ -43,6 +43,20 @@ const snapshotTerms = (application, product) => {
 const termsDigest = terms => crypto.createHash('sha256').update(JSON.stringify(terms)).digest('hex');
 const documentsVerified = (application) => application.documents.length > 0 &&
   application.documents.every(document => document.status === 'Verified');
+// A status flag alone is not evidence of applicant OTP confirmation.
+const hasConfirmedConsent = application => {
+  const c = application.consent;
+  if (c?.state !== 'Verified' || !c.requestId || !c.termsDigest || !c.verifiedAt ||
+      !c.verifiedEmail || !c.otpSentAt || !application.applicantEmail ||
+      c.verifiedEmail !== application.applicantEmail ||
+      !Number.isFinite(new Date(c.verifiedAt).getTime()) ||
+      !Number.isFinite(new Date(c.otpSentAt).getTime()) ||
+      new Date(c.verifiedAt) < new Date(c.otpSentAt) ||
+      new Date(c.verifiedAt) - new Date(c.otpSentAt) > 300000) return false;
+  return (application.consentHistory || []).some(event =>
+    event.action === 'confirmed' && String(event.actor) === String(application.applicant) &&
+    event.requestId === c.requestId && event.termsDigest === c.termsDigest);
+};
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const dateRange = (query) => {
   const range = {};
@@ -289,13 +303,13 @@ router.post('/applications/:id/verification', asyncHandler(async (req, res) => {
     return res.status(409).json({ success: false, message: 'Move to bank review and verify all documents first.' });
   }
   const reissue = req.body?.reissue === true;
-  if (application.consent?.state === 'Verified' || (application.consent?.state === 'Pending' && !reissue)) {
+  if (hasConfirmedConsent(application) || (['Pending', 'Verified'].includes(application.consent?.state) && !reissue)) {
     return res.status(409).json({ success: false, message: 'A verification request already exists.' });
   }
   const product = application.product;
   if (!product || product.active === false) return res.status(409).json({ success: false, message: 'A valid financial product is required.' });
   const terms = snapshotTerms(application, product);
-  if (application.consent?.state === 'Pending') {
+  if (['Pending', 'Verified'].includes(application.consent?.state)) {
     application.consentHistory.push({ action: 'superseded', actor: req.user._id, requestId: application.consent.requestId, termsDigest: application.consent.termsDigest });
   }
   application.consent = {
@@ -329,8 +343,8 @@ router.patch('/applications/:id/status', asyncHandler(async (req, res) => {
   if (typeof remarks !== 'string' || remarks.length > 2000) {
     return res.status(400).json({ success: false, message: 'Remarks must be 2,000 characters or fewer.' });
   }
-  if (status === 'Approved' && (!documentsVerified(application) || application.consent?.state !== 'Verified')) {
-    return res.status(409).json({ success: false, message: 'Verified documents and user consent are required before approval.' });
+  if (['Approved', 'Disbursed'].includes(status) && (!documentsVerified(application) || !hasConfirmedConsent(application))) {
+    return res.status(409).json({ success: false, message: 'Verified documents and recorded applicant OTP confirmation are required before approval or disbursement.' });
   }
   if (status === 'Approved') {
     const Product = productModels[application.category];
