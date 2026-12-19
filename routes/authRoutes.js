@@ -29,6 +29,7 @@ const publicUser = (user) => ({
   email: user.email,
   role: user.role,
   status: user.status,
+  isVerified: Boolean(user.isVerified),
   twoFactorEnabled: Boolean(user.twoFactorEnabled),
   createdAt: user.createdAt
 });
@@ -188,6 +189,44 @@ router.post('/2fa/disable', requireAuth, asyncHandler(async (req, res) => {
   req.app.get('io')?.in(`user:${user._id}`).disconnectSockets(true);
   setSession(res, issueToken({ id: user.id, sessionVersion: (user.sessionVersion ?? 0) + 1 }));
   res.json({ enabled: false });
+}));
+
+
+const emailOtp = require('../utils/applicationOtp');
+const accountDigest = (user, code) => emailOtp.digest('account:' + String(user._id), user.email, code);
+router.post('/email-verification/send', requireAuth, asyncHandler(async (req, res) => {
+  if (req.user.role !== 'user') return res.status(403).json({ message: 'User account required.' });
+  const now = new Date();
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  const digest = accountDigest(req.user, code);
+  const owner = { _id: req.user._id, email: req.user.email, role: 'user', status: 'active', isVerified: { $ne: true } };
+  const result = await User.updateOne({ ...owner, $or: [
+    { emailVerificationSentAt: { $exists: false } },
+    { emailVerificationSentAt: { $lte: new Date(now.getTime() - 60000) } }
+  ] }, { $set: { emailVerificationDigest: digest, emailVerificationSentAt: now,
+    emailVerificationExpiresAt: new Date(now.getTime() + 300000), emailVerificationAttempts: 0 } });
+  if (!result.modifiedCount) return res.status(409).json({ message: 'Already verified or resend cooldown active.' });
+  try { await emailOtp.deliver(req.user.email, code, 'account'); }
+  catch (_) {
+    await User.updateOne({ ...owner, emailVerificationDigest: digest }, { $unset: { emailVerificationDigest: '', emailVerificationExpiresAt: '' } });
+    return res.status(503).json({ message: 'Email delivery unavailable. Try again later.' });
+  }
+  res.json({ success: true, message: 'Email verification code sent.' });
+}));
+
+router.post('/email-verification/confirm', requireAuth, asyncHandler(async (req, res) => {
+  if (req.user.role !== 'user') return res.status(403).json({ message: 'User account required.' });
+  if (typeof req.body?.code !== 'string' || !/^\d{6}$/.test(req.body.code)) return res.status(400).json({ message: 'Enter a six-digit code.' });
+  const digest = accountDigest(req.user, req.body.code);
+  const filter = { _id: req.user._id, email: req.user.email, role: 'user', status: 'active',
+    isVerified: { $ne: true }, emailVerificationExpiresAt: { $gt: new Date() }, emailVerificationAttempts: { $lt: 5 } };
+  const result = await User.updateOne({ ...filter, emailVerificationDigest: digest },
+    { $set: { isVerified: true }, $unset: { emailVerificationDigest: '', emailVerificationExpiresAt: '' } });
+  if (!result.modifiedCount) {
+    await User.updateOne({ ...filter, emailVerificationDigest: { $exists: true, $ne: digest } }, { $inc: { emailVerificationAttempts: 1 } });
+    return res.status(400).json({ message: 'Invalid or expired code. Request a new code if necessary.' });
+  }
+  res.json({ success: true, message: 'Email verified.' });
 }));
 
 router.get('/me', requireAuth, (req, res) => {
