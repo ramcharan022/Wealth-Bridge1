@@ -145,7 +145,7 @@ const applicationSchema = new Schema({
   officerRemarks: { type: String, default: '' },
   submittedAt: { type: Date, default: Date.now },
   completedAt: Date
-}, { timestamps: true });
+}, { timestamps: true, optimisticConcurrency: true });
 applicationSchema.index({ applicantName: 'text', applicantEmail: 'text' });
 
 const notificationSchema = new Schema({
