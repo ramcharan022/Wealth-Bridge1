@@ -169,7 +169,7 @@ router.post('/:id/documents', requireAuth, asyncHandler(async (req, res, next) =
   }
   const application = await Application.findOne({ _id: req.params.id, applicant: req.user._id });
   if (!application) return res.status(404).json({ success: false, message: 'Application not found.' });
-  if (['Rejected', 'Disbursed'].includes(application.status)) {
+  if (['Approved', 'Rejected', 'Disbursed'].includes(application.status)) {
     return res.status(409).json({ success: false, message: 'Documents cannot be added to a closed application.' });
   }
   if (!application.documents.some((document) => ['Additional Required', 'Rejected'].includes(document.status))) {
@@ -193,6 +193,7 @@ router.post('/:id/documents', requireAuth, asyncHandler(async (req, res, next) =
   }));
   try {
     req.application.documents.push(...documents);
+    req.application.consent = { state: 'Not Requested' };
     await req.application.save();
     await notifyAdmins(`Additional documents received for application #${String(req.application._id).slice(-8).toUpperCase()}.`, req.application._id, req.app.get('io')).catch(error => console.error('Notification failed:', error.message));
     return res.status(201).json({ success: true, data: req.application });
@@ -227,13 +228,13 @@ router.post('/:id/verification/send', requireAuth, validConsentRequest, asyncHan
     'consent.otpDigest': challenge.digest,
     'consent.otpSentAt': now,
     'consent.otpExpiresAt': new Date(now.getTime() + 300000)
-  } }, { new: true });
+  }, $inc: { __v: 1 } }, { new: true });
   if (!application) return res.status(409).json({ success: false, message: 'Request unavailable, attempt limit reached, or resend cooldown active.' });
   try {
     await applicationOtp.deliver(req.user.email, challenge.code);
   } catch (_error) {
     await Application.updateOne({ ...consentFilter(req), 'consent.otpDigest': challenge.digest },
-      { $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '' } });
+      { $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '' }, $inc: { __v: 1 } });
     return res.status(503).json({ success: false, message: 'Email delivery unavailable. Try again later.' });
   }
   res.json({ success: true, message: 'Confirmation code sent. Valid for five minutes.' });
@@ -251,10 +252,10 @@ router.post('/:id/verification/confirm', requireAuth, validConsentRequest, async
   const digest = applicationOtp.digest(req.params.id, req.body.requestId, req.body.code);
   const application = await Application.findOneAndUpdate({ ...filter, 'consent.otpDigest': digest },
     { $set: { 'consent.state': 'Verified', 'consent.verifiedAt': new Date() },
-      $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '' } }, { new: true });
+      $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '' }, $inc: { __v: 1 } }, { new: true });
   if (!application) {
     await Application.updateOne({ ...filter, 'consent.otpDigest': { $exists: true, $ne: digest } },
-      { $inc: { 'consent.otpAttempts': 1 } });
+      { $inc: { 'consent.otpAttempts': 1, __v: 1 } });
     return res.status(400).json({ success: false, message: 'Invalid or expired code, changed terms, or attempt limit reached.' });
   }
   await Promise.allSettled([
@@ -267,7 +268,7 @@ router.post('/:id/verification/confirm', requireAuth, validConsentRequest, async
 router.post('/:id/verification/decline', requireAuth, validConsentRequest, asyncHandler(async (req, res) => {
   const application = await Application.findOneAndUpdate(consentFilter(req),
     { $set: { 'consent.state': 'Declined', 'consent.declinedAt': new Date() },
-      $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '' } }, { new: true });
+      $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '' }, $inc: { __v: 1 } }, { new: true });
   if (!application) return res.status(409).json({ success: false, message: 'Verification request unavailable.' });
   await Promise.allSettled([notifyAdmins('Applicant declined the financial application terms.', application._id, req.app.get('io'))]);
   res.json({ success: true, message: 'Application terms declined.' });
