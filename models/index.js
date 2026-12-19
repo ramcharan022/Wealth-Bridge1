@@ -143,6 +143,13 @@ const applicationSchema = new Schema({
     otpSentAt: Date,
     otpAttempts: { type: Number, default: 0 }
   },
+  consentHistory: [{
+    action: { type: String, required: true },
+    actor: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    requestId: String,
+    termsDigest: String,
+    timestamp: { type: Date, default: Date.now }
+  }],
   officerRemarks: { type: String, default: '' },
   submittedAt: { type: Date, default: Date.now },
   completedAt: Date
