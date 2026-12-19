@@ -74,7 +74,32 @@ function App() {
 
   if (booting) return <div className="boot-screen"><div className="spinner" /><span>Loading your workspace…</span></div>;
   if (!session) return <>{languagePicker}{themeToggle}<AuthPage onAuthenticated={onAuthenticated} /></>;
+  if (session.role === 'user' && !session.isVerified) return <>{languagePicker}{themeToggle}<EmailVerification user={session} onLogout={logout} onVerified={async () => { const { user } = await api('/auth/me'); setSession(user); }} /></>;
   return <>{languagePicker}{themeToggle}{session.role === 'admin' ? <AdminPanel user={session} onLogout={logout} /> : <UserPortal user={session} onLogout={logout} />}<SecuritySettings /></>;
+}
+
+function EmailVerification({ user, onLogout, onVerified }) {
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [until, setUntil] = useState(0);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  const remaining = Math.max(0, Math.ceil((until - now) / 1000));
+  const send = async () => {
+    setBusy(true); setError(''); setMessage('');
+    try { await api('/auth/email-verification/send', { method: 'POST' }); setUntil(Date.now() + 60000); setMessage('Code sent. Check your inbox or spam folder.'); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  const confirm = async (event) => {
+    event.preventDefault(); setBusy(true); setError(''); setMessage('');
+    try { await api('/auth/email-verification/confirm', { method: 'POST', body: { code } }); await onVerified(); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  return <main className="auth-layout"><section className="auth-brand"><div className="brand-lockup"><span className="brand-mark">W</span>WealthBridge</div><div className="brand-copy"><h1>Verify your email address.</h1><p>Protect your account before accessing your financial workspace.</p></div></section><section className="auth-panel"><div className="auth-card"><div className="auth-heading"><h2>Email verification</h2><p>Request a six-digit code for {user.email}. The code expires in five minutes.</p></div><form className="form-stack" onSubmit={confirm}><button type="button" className="button button-outline" disabled={busy || remaining > 0} onClick={send}>{remaining > 0 ? 'Resend in ' + remaining + 's' : 'Send verification code'}</button><label>Verification code<input required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/[^0-9]/g, ''))} /></label>{error && <div className="inline-error" role="alert">{error}</div>}{message && <p role="status">{message}</p>}<button className="button button-primary" disabled={busy || code.length !== 6}>Verify email</button><button type="button" className="button button-outline" disabled={busy} onClick={onLogout}>Sign out</button></form></div></section></main>;
 }
 
 function AuthPage({ onAuthenticated }) {
