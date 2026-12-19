@@ -1,0 +1,35 @@
+const crypto = require('crypto');
+const nodemailer = require('nodemailer');
+
+function digest(applicationId, requestId, code) {
+  const key = process.env.APPLICATION_OTP_SECRET || process.env.JWT_SECRET;
+  if (!key || key.length < 32) throw new Error('Application OTP secret is not configured.');
+  return crypto.createHmac('sha256', key)
+    .update(JSON.stringify(['application-consent-v1', String(applicationId), requestId, code]))
+    .digest('hex');
+}
+
+function generate(applicationId, requestId) {
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  return { code, digest: digest(applicationId, requestId, code) };
+}
+
+async function deliver(email, code) {
+  if (process.env.EMAIL_ENABLED !== 'true' ||
+      !['SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM'].every(key => process.env[key])) {
+    throw new Error('Application verification email is not configured.');
+  }
+  const port = Number(process.env.SMTP_PORT || 587);
+  const transport = nodemailer.createTransport({
+    host: process.env.SMTP_HOST, port, secure: port === 465, requireTLS: port !== 465,
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+    connectionTimeout: 5000, greetingTimeout: 5000, socketTimeout: 10000
+  });
+  await transport.sendMail({
+    from: process.env.SMTP_FROM, to: email,
+    subject: 'WealthBridge application confirmation code',
+    text: 'Your application confirmation code is ' + code + '. It expires in five minutes. Only enter it in WealthBridge if you agree to the application terms. Never share this code with an administrator or anyone else.'
+  });
+}
+
+module.exports = { generate, digest, deliver };
