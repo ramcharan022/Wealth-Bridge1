@@ -5,6 +5,7 @@ const path = require('node:path');
 const jwt = require('jsonwebtoken');
 
 process.env.EMAIL_ENABLED = 'false';
+process.env.LOGIN_EMAIL_OTP_ENABLED = 'false';
 process.env.JWT_SECRET = 'unit-test-secret-that-is-long-enough-for-jwt-signing';
 const { app, authRateLimiter } = require('../server');
 const { ActivityLog, Application, Notification, User } = require('../models');
@@ -519,4 +520,122 @@ test('saved admin status remains successful when notification delivery fails', a
     assert.equal(saved, true);
     assert.equal((await response.json()).data.status, 'Documents Under Review');
   } finally { [User.findById, Application.findById, ActivityLog.create, Notification.create] = previous; }
+});
+
+
+test('email login requires password, issues no session before OTP, and preserves existing authenticator', async () => {
+  const loginOtp = require('../utils/loginOtp');
+  const previous = [User.findOne, loginOtp.send];
+  const user = { _id: 'login-user', id: 'login-user', email: 'login@gmail.com', role: 'user', status: 'active', isVerified: true, sessionVersion: 0, comparePassword: async p => p === 'correct-password' };
+  let sends = 0;
+  process.env.LOGIN_EMAIL_OTP_ENABLED = 'true';
+  User.findOne = () => ({ select: async () => user });
+  loginOtp.send = async () => { sends++; return { status: 200, challenge: 'a'.repeat(64), expiresIn: 300, resendAfter: 60 }; };
+  const login = password => request('/api/auth/login', null, { method: 'POST', body: JSON.stringify({ email: user.email, password }) });
+  try {
+    assert.equal((await login('wrong-password')).status, 401);
+    assert.equal(sends, 0);
+    const response = await login('correct-password');
+    const data = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(data.requiresEmailOtp, true);
+    assert.equal(data.token, undefined);
+    assert.equal(data.user, undefined);
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.equal(sends, 1);
+    user.twoFactorEnabled = true;
+    const legacy = await (await login('correct-password')).json();
+    assert.equal(legacy.requiresTwoFactor, true);
+    assert.equal(legacy.token, undefined);
+    assert.equal(sends, 1);
+  } finally { [User.findOne, loginOtp.send] = previous; process.env.LOGIN_EMAIL_OTP_ENABLED = 'false'; }
+});
+
+test('login OTP rejects wrong, expired, exhausted and replayed codes and consumes once', async () => {
+  const loginOtp = require('../utils/loginOtp');
+  const previous = [User.findOne, User.findOneAndUpdate, User.updateOne];
+  const user = { _id: 'login-user', id: 'login-user', email: 'login@gmail.com', role: 'user', status: 'active', isVerified: true, sessionVersion: 3 };
+  const challenge = 'b'.repeat(64);
+  const expected = loginOtp.digest(user, challenge, '123456');
+  let consumed = false, expired = false, attempts = 0;
+  process.env.LOGIN_EMAIL_OTP_ENABLED = 'true';
+  User.findOne = async () => user;
+  User.findOneAndUpdate = async (filter, update) => {
+    assert.equal(filter._id, user._id);
+    assert.equal(filter.email, user.email);
+    assert.equal(filter.loginOtpSessionVersion, 3);
+    assert.equal(filter.sessionVersion, 3);
+    assert.equal(filter.twoFactorEnabled.$ne, true);
+    assert.equal(filter.loginOtpAttempts.$lt, 5);
+    assert.ok(filter.loginOtpExpiresAt.$gt instanceof Date);
+    if (consumed || expired || attempts >= 5 || filter.loginOtpChallenge !== challenge || filter.loginOtpDigest !== expected) return null;
+    assert.equal(update.$unset.loginOtpDigest, '');
+    assert.equal(update.$unset.loginOtpChallenge, '');
+    consumed = true;
+    return user;
+  };
+  User.updateOne = async (filter, update) => {
+    if (!consumed && !expired && attempts < 5 && filter.loginOtpChallenge === challenge && filter.loginOtpDigest.$ne !== expected) attempts += update.$inc.loginOtpAttempts;
+    return { modifiedCount: 0 };
+  };
+  const verify = (code, id = challenge) => request('/api/auth/login/verify-otp', null, { method: 'POST', body: JSON.stringify({ email: user.email, challenge: id, code }) });
+  try {
+    assert.equal((await verify('bad')).status, 400);
+    assert.equal((await verify('123456', 'c'.repeat(64))).status, 401);
+    assert.equal((await verify('000000')).status, 401);
+    assert.equal(attempts, 1);
+    expired = true;
+    assert.equal((await verify('123456')).status, 401);
+    expired = false; attempts = 5;
+    assert.equal((await verify('123456')).status, 401);
+    attempts = 0;
+    const responses = await Promise.all([verify('123456'), verify('123456')]);
+    assert.deepEqual(responses.map(r => r.status).sort(), [200, 401]);
+    const success = await responses.find(r => r.status === 200).json();
+    assert.equal(jwt.verify(success.token, process.env.JWT_SECRET).sv, 3);
+    assert.equal((await verify('123456')).status, 401);
+  } finally { [User.findOne, User.findOneAndUpdate, User.updateOne] = previous; process.env.LOGIN_EMAIL_OTP_ENABLED = 'false'; }
+});
+
+test('login OTP send reserves cooldown and hourly budget and clears failed delivery', async () => {
+  const loginOtp = require('../utils/loginOtp');
+  const otp = require('../utils/applicationOtp');
+  const previous = [User.updateOne, otp.deliver];
+  const user = { _id: 'login-user', email: 'login@gmail.com', sessionVersion: 0 };
+  let reservation, cleanup, deliveries = 0;
+  const filters = [];
+  User.updateOne = async (filter, update) => {
+    filters.push(filter);
+    if (update.$unset) { cleanup = { filter, update }; return { modifiedCount: 1 }; }
+    if (reservation) return { modifiedCount: 0 };
+    reservation = { filter, update }; return { modifiedCount: 1 };
+  };
+  otp.deliver = async (email, code, purpose) => {
+    deliveries++;
+    assert.equal(email, user.email);
+    assert.match(code, /^\d{6}$/);
+    assert.equal(purpose, 'login');
+    throw new Error('Simulated delivery failure');
+  };
+  try {
+    const results = await Promise.all([loginOtp.send(user), loginOtp.send(user)]);
+    assert.deepEqual(results.map(r => r.status).sort(), [409, 503]);
+    assert.equal(deliveries, 1);
+    assert.equal(reservation.update.$set.loginOtpSends, 1);
+    assert.equal(reservation.update.$set.loginOtpExpiresAt - reservation.update.$set.loginOtpSentAt, 300000);
+    assert.equal(cleanup.filter.loginOtpDigest, reservation.update.$set.loginOtpDigest);
+    assert.ok(filters.some(f => f.loginOtpSends?.$lt === 5));
+  } finally { [User.updateOne, otp.deliver] = previous; }
+});
+
+test('email login rollout blocks new user authenticator setup and enable', async () => {
+  const previous = User.findById;
+  process.env.LOGIN_EMAIL_OTP_ENABLED = 'true';
+  User.findById = () => ({ select: async () => ({ _id: 'login-user', role: 'user', status: 'active', isVerified: true }) });
+  try {
+    for (const route of ['setup', 'enable']) {
+      const response = await request('/api/auth/2fa/' + route, makeToken('login-user'), { method: 'POST', body: JSON.stringify({}) });
+      assert.equal(response.status, 403);
+    }
+  } finally { User.findById = previous; process.env.LOGIN_EMAIL_OTP_ENABLED = 'false'; }
 });
