@@ -110,8 +110,7 @@ function FinanceArtwork() {
 function AuthPage({ onAuthenticated }) {
   const { t } = useTranslation();
   const [mode, setMode] = useState('login');
-  const [accountType, setAccountType] = useState('user');
-  const [form, setForm] = useState({ name: '', email: '', password: '', invitationToken: '' });
+  const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
@@ -152,13 +151,9 @@ function AuthPage({ onAuthenticated }) {
     event.preventDefault();
     setError('');
     const email = form.email.trim().toLowerCase();
-    const expectedDomain = accountType === 'admin' ? '@admin.com' : '@gmail.com';
+    const expectedDomain = '@gmail.com';
     if (isRegister ? !email.endsWith(expectedDomain) : !/^[^\s@]+@(gmail|admin)\.com$/i.test(email)) {
       setError(isRegister ? `Use an ${expectedDomain} email address for this account type.` : 'Use your registered @gmail.com or @admin.com email.');
-      return;
-    }
-    if (isRegister && accountType === 'admin' && !form.invitationToken.trim()) {
-      setError('An administrator invitation is required.');
       return;
     }
     setBusy(true);
@@ -169,7 +164,7 @@ function AuthPage({ onAuthenticated }) {
       }
       const path = mode === 'login'
         ? '/auth/login'
-        : accountType === 'admin' ? '/auth/register-admin' : '/auth/register';
+        : '/auth/register';
       const result = await api(path, {
         method: 'POST',
         body: mode === 'login'
@@ -178,7 +173,7 @@ function AuthPage({ onAuthenticated }) {
               name: form.name,
               email,
               password: form.password,
-              ...(accountType === 'admin' ? { invitationToken: form.invitationToken } : { role: 'user' })
+              role: 'user'
             }
       });
       if (result.requiresEmailOtp) { acceptEmailChallenge(result); return; }
@@ -209,26 +204,20 @@ function AuthPage({ onAuthenticated }) {
             <div className="auth-emblem" aria-hidden="true"><ShieldCheck size={26}/></div>
             <span className="eyebrow">{emailChallenge ? t("Email login verification") : requiresTwoFactor ? t("Security verification") : isRegister ? t('createAccount') : t('welcomeBack')}</span>
             <h2>{emailChallenge ? t("Check your Gmail") : requiresTwoFactor ? t("Verify your identity") : isRegister ? t('registerHeading') : t('signInHeading')}</h2>
-            <p>{emailChallenge ? t("Enter the six-digit code sent to your registered email.") : requiresTwoFactor ? t("Complete your second security check to sign in.") : isRegister ? t('chooseType') : t('enterCredentials')}</p>
+            <p>{emailChallenge ? t("Enter the six-digit code sent to your registered email.") : requiresTwoFactor ? t("Complete your second security check to sign in.") : isRegister ? t('Create your user account') : t('enterCredentials')}</p>
           </div>
-          {isRegister && (
-            <div className="account-switch" role="group" aria-label="Account type">
-              <button type="button" className={accountType === 'user' ? 'selected' : ''} onClick={() => setAccountType('user')}>{t('user')}</button>
-              <button type="button" className={accountType === 'admin' ? 'selected' : ''} onClick={() => setAccountType('admin')}>{t('admin')}</button>
-            </div>
-          )}
           <form onSubmit={submit} className="form-stack">
             {isRegister && <label>{t('fullName')}<input required minLength="2" maxLength="120" autoComplete="name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Your name" /></label>}
-            {!requiresTwoFactor && !emailChallenge && <><label>{t('email')}<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={accountType === 'admin' ? 'you@admin.com' : 'you@gmail.com'} /></label>
-            <label>{t('password')}<input required type="password" minLength={isRegister && accountType === 'admin' ? 12 : 8} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} /></label></>}
-            {isRegister && accountType === 'admin' && <label>{t('invitation')}<input required value={form.invitationToken} onChange={(event) => setForm({ ...form, invitationToken: event.target.value })} placeholder="Paste the invitation token" /></label>}
+            {!requiresTwoFactor && !emailChallenge && <><label>{t('email')}<input required type="email" autoComplete="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder={isRegister ? 'you@gmail.com' : 'Your registered email'} /></label>
+            <label>{t('password')}<input required type="password" minLength={8} autoComplete={isRegister ? 'new-password' : 'current-password'} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} /></label></>}
+
             {emailChallenge && <><p className="otp-account">{t("Signing in as")} {form.email}</p><label>{t("Six-digit email code")}<input autoFocus required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={otp} onChange={e => setOtp(e.target.value.replace(/[^0-9]/g, ''))} /></label><p>{expiryRemaining > 0 ? t("Code expires in")+" " + Math.floor(expiryRemaining / 60) + ':' + String(expiryRemaining % 60).padStart(2, '0') : t("Code expired. Request a new code.")}</p>{emailNotice && <p role="status">{t(emailNotice)}</p>}<button type="button" className="button button-outline" disabled={busy || resendRemaining > 0} onClick={resendEmailCode}>{resendRemaining > 0 ? t("Resend in")+" " + resendRemaining + 's' : t("Resend OTP")}</button></>}
             {!isRegister && requiresTwoFactor && <><p>{t("Signing in as")} {form.email}</p><label>{recoveryMode ? t("Recovery code") : t("Six-digit authenticator code")}<input key={recoveryMode ? 'recovery' : 'otp'} autoFocus required autoComplete="one-time-code" inputMode={recoveryMode ? 'text' : 'numeric'} pattern={recoveryMode ? '[A-Fa-f0-9]{24}' : '[0-9]{6}'} maxLength={recoveryMode ? 24 : 6} value={otp} onChange={e => setOtp(e.target.value.trim())} /></label><button type="button" className="button button-outline" disabled={busy} onClick={() => {setRecoveryMode(!recoveryMode);setOtp('');setError('');}}>{recoveryMode ? t("Use authenticator code") : t("Use recovery code")}</button><button type="button" className="button button-outline" disabled={busy} aria-expanded={recoveryHelp} onClick={() => setRecoveryHelp(!recoveryHelp)}>Lost access to Authenticator?</button>{recoveryHelp && <div role="status"><p>Use an unused recovery code saved during setup. After signing in, open Account security to disable and set up 2FA again. Disabling requires your password and another unused recovery code or valid authenticator code.</p><p>If you have neither, contact the account administrator for identity-verified recovery. There is no automatic reset or password-only bypass.</p></div>}</>}
             {error && <div className="inline-error" role="alert">{t(error)}</div>}
             <button type="submit" className="button button-primary button-wide" disabled={busy || (Boolean(emailChallenge) && (otp.length !== 6 || expiryRemaining === 0))}>{busy ? t('wait') : (requiresTwoFactor || emailChallenge) ? t("Verify and sign in") : isRegister ? t('createAccount') : t('signIn')}<ArrowRight size={17} /></button>
           </form>
           {(requiresTwoFactor || emailChallenge) ? <button type="button" className="button button-outline" disabled={busy} onClick={resetChallenge}>{t("Back to sign in")}</button> : <p className="auth-switch">{isRegister ? t("Already have an account?") : t("New to WealthBridge?")} <button type="button" onClick={() => { setMode(isRegister ? 'login' : 'register'); setError(''); setRequiresTwoFactor(false); setOtp(''); }}>{isRegister ? t('signIn') : t('createAccount')}</button></p>}
-          {isRegister && accountType === 'admin' && <p className="security-note"><ShieldCheck size={14} /> Admin registration is invitation-only.</p>}
+
         </div>
       </section>
     </main>
