@@ -225,14 +225,17 @@ router.post('/:id/verification/send', requireAuth, validConsentRequest, asyncHan
   const application = await Application.findOneAndUpdate({
     ...consentFilter(req),
     $or: [{ 'consent.otpSentAt': { $exists: false } }, { 'consent.otpSentAt': { $lte: new Date(now.getTime() - 60000) } }],
-    $and: [{ $or: [{ 'consent.otpAttempts': { $lt: 5 } }, { 'consent.otpAttempts': { $exists: false } }] }]
+    $and: [
+      { $or: [{ 'consent.otpAttempts': { $lt: 5 } }, { 'consent.otpAttempts': { $exists: false } }] },
+      { $or: [{ 'consent.otpSends': { $lt: 5 } }, { 'consent.otpSends': { $exists: false } }] }
+    ]
   }, { $set: {
     'consent.otpDigest': challenge.digest,
     'consent.otpEmail': req.user.email,
     'consent.otpSentAt': now,
     'consent.otpExpiresAt': new Date(now.getTime() + 300000)
-  }, $inc: { __v: 1 }, $push: { consentHistory: consentEvent(req, 'otp-requested') } }, { new: true });
-  if (!application) return res.status(409).json({ success: false, message: 'Request unavailable, attempt limit reached, or resend cooldown active.' });
+  }, $inc: { __v: 1, 'consent.otpSends': 1, 'consent.otpAttempts': 0 }, $push: { consentHistory: consentEvent(req, 'otp-requested') } }, { new: true });
+  if (!application) return res.status(409).json({ success: false, message: 'Request unavailable, send or attempt limit reached, or resend cooldown active. Ask the administrator for a fresh request if the limit is reached.' });
   try {
     await applicationOtp.deliver(req.user.email, challenge.code);
   } catch (_error) {
