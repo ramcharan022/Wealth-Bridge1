@@ -114,3 +114,18 @@ td small,.muted-copy {font-size:13px;}
 @media(max-width:1100px){.user-nav {order:3;flex-basis:100%;justify-content:flex-start;}.user-top-actions {margin-left:auto;}.topbar {height:auto;flex-wrap:wrap;gap:12px;}}
 @media(max-width:700px){.quick-actions {grid-template-columns:1fr;}.user-top-actions {margin-left:0;}.user-nav {flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;}.user-nav button {white-space:nowrap;}.header-preferences {gap:8px;}.language-picker {font-size:13px;}.user-topbar {position:relative;}.user-welcome {min-height:150px;}}
 @media(prefers-reduced-motion:reduce){.button-outline:active {transform:none;}}
+
+/* Deliberate two-tier workspace header: identity and preferences, then navigation. */
+.user-topbar {display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand actions" "navigation navigation";align-items:center;gap:0 24px;padding:0 max(24px,calc((100vw - 1260px)/2));min-height:0;height:auto;background:var(--surface);border-bottom:1px solid var(--wb-border);box-shadow:0 5px 20px #1824480d;}
+.user-topbar .sidebar-brand {grid-area:brand;padding:18px 0;margin:0;align-self:center;gap:12px;font-size:23px;white-space:nowrap;}
+.user-topbar .brand-mark {width:38px;height:38px;flex-shrink:0;}
+.user-topbar .user-top-actions {grid-area:actions;margin:0;gap:12px;justify-content:flex-end;padding:12px 0;flex-wrap:nowrap;}
+.user-topbar .header-preferences {flex-wrap:nowrap;gap:10px;}
+.user-topbar .language-picker {gap:8px;}
+.user-topbar .header-logout {color:var(--wb-accent);}
+.user-topbar .user-nav {grid-area:navigation;order:0;width:100%;height:auto;min-width:0;display:flex;flex-wrap:nowrap;justify-content:flex-start;align-items:center;gap:8px;padding:8px 0 12px;border-top:1px solid var(--wb-border);overflow-x:auto;scrollbar-width:thin;}
+.user-topbar .user-nav button {height:auto;min-height:44px;flex:0 0 auto;white-space:nowrap;border:1px solid transparent;border-radius:10px;padding:10px 18px;font-size:15px;color:var(--wb-muted);font-weight:600;}
+.user-topbar .user-nav button.active {background:var(--wb-soft);border-color:var(--wb-border);color:var(--wb-accent);box-shadow:inset 0 -2px 0 var(--wb-accent);}
+.user-topbar .user-nav button:hover:not(.active) {background:var(--wb-soft);color:var(--wb-ink);}
+.user-topbar .user-nav-count {min-width:20px;height:20px;font-size:11px;padding:0 4px;}
+@media(max-width:760px){.user-topbar {grid-template-columns:1fr;grid-template-areas:"brand" "actions" "navigation";padding:0 16px;position:relative;gap:0;}.user-topbar .sidebar-brand {padding:14px 0 8px;font-size:21px;}.user-topbar .user-top-actions {justify-content:flex-start;flex-wrap:wrap;padding:8px 0 14px;gap:8px;}.user-topbar .header-preferences {flex-wrap:wrap;}.user-topbar .user-nav button {padding:9px 13px;font-size:14px;}}
