@@ -302,6 +302,7 @@ router.post('/applications/:id/verification', asyncHandler(async (req, res) => {
     terms,
     termsDigest: termsDigest(terms)
   };
+  application.consentHistory.push({ action: 'requested', actor: req.user._id, requestId: application.consent.requestId, termsDigest: application.consent.termsDigest });
   await application.save();
   await Promise.allSettled([
     recordActivity(req.user, 'application.verification-requested', 'application', application._id, { requestId: application.consent.requestId }),
@@ -331,6 +332,7 @@ router.patch('/applications/:id/status', asyncHandler(async (req, res) => {
     const product = await Product.findOne({ _id: application.product, active: { $ne: false } });
     if (!product || termsDigest(snapshotTerms(application, product)) !== application.consent.termsDigest ||
         termsDigest(application.consent.terms) !== application.consent.termsDigest) {
+      application.consentHistory.push({ action: 'invalidated-by-terms-change', actor: req.user._id, requestId: application.consent.requestId, termsDigest: application.consent.termsDigest });
       application.consent = { state: 'Not Requested' };
       await application.save();
       return res.status(409).json({ success: false, message: 'Financial terms changed. Request fresh user consent.' });
@@ -346,6 +348,7 @@ router.patch('/applications/:id/status', asyncHandler(async (req, res) => {
     remarks: remarks.trim(),
     timestamp: new Date()
   });
+  if (status === 'Approved') application.consentHistory.push({ action: 'approved', actor: req.user._id, requestId: application.consent.requestId, termsDigest: application.consent.termsDigest });
   if (['Approved', 'Rejected', 'Disbursed'].includes(status)) application.completedAt = new Date();
   await application.save();
   await recordActivity(req.user, `application.${status.toLowerCase().replace(/\s+/g, '-')}`, 'application', application._id, {
@@ -381,6 +384,7 @@ router.patch('/applications/:id/documents/:documentId', asyncHandler(async (req,
     return res.status(409).json({ success: false, message: 'Document review is closed for this application.' });
   }
   if (['Pending', 'Verified'].includes(application.consent?.state)) {
+    application.consentHistory.push({ action: 'invalidated-by-document-review', actor: req.user._id, requestId: application.consent.requestId, termsDigest: application.consent.termsDigest });
     application.consent = { state: 'Not Requested' };
   }
   const currentStatus = application.status;
