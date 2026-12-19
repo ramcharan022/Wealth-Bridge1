@@ -28,6 +28,8 @@ const userSchema = new Schema({
   emailVerificationExpiresAt: Date,
   emailVerificationSentAt: Date,
   emailVerificationAttempts: { type: Number, default: 0 },
+  emailVerificationWindowAt: Date,
+  emailVerificationSends: { type: Number, default: 0 },
   sessionVersion: { type: Number, default: 0 },
   twoFactorEnabled: { type: Boolean, default: false },
   twoFactorSecret: { type: String, select: false },
