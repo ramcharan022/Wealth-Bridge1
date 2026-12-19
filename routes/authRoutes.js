@@ -205,10 +205,11 @@ router.post('/logout', csrfGuard, asyncHandler(async (req, res) => {
 
 router.get('/2fa/status', requireAuth, asyncHandler(async (req, res) => {
   const user = await User.findById(req.user._id).select('twoFactorEnabled');
-  res.json({ enabled: Boolean(user.twoFactorEnabled) });
+  res.json({ enabled: Boolean(user.twoFactorEnabled), emailLoginEnabled: process.env.LOGIN_EMAIL_OTP_ENABLED === 'true' && req.user.role === 'user' && req.user.isVerified === true });
 }));
 
 router.post('/2fa/setup', requireAuth, asyncHandler(async (req, res) => {
+  if (process.env.LOGIN_EMAIL_OTP_ENABLED === 'true' && req.user.role === 'user') return res.status(403).json({ message: 'User accounts use email login verification.' });
   const user = await User.findById(req.user._id).select('+password');
   if (!user || typeof req.body.password !== 'string' || !(await user.comparePassword(req.body.password))) return res.status(401).json({ message: 'Password verification failed.' });
   const secret = generateSecret();
@@ -219,6 +220,7 @@ router.post('/2fa/setup', requireAuth, asyncHandler(async (req, res) => {
 }));
 
 router.post('/2fa/enable', requireAuth, asyncHandler(async (req, res) => {
+  if (process.env.LOGIN_EMAIL_OTP_ENABLED === 'true' && req.user.role === 'user') return res.status(403).json({ message: 'User accounts use email login verification.' });
   const user = await User.findById(req.user._id).select('+twoFactorPending +twoFactorPendingUntil');
   if (!user || user.twoFactorEnabled || !user.twoFactorPending || !(user.twoFactorPendingUntil > new Date())) return res.status(409).json({ message: 'Start a new two-factor setup.' });
   const step = verifyCode(decryptSecret(user.twoFactorPending), req.body.otp);
@@ -238,6 +240,7 @@ router.post('/2fa/enable', requireAuth, asyncHandler(async (req, res) => {
 router.post('/2fa/disable', requireAuth, asyncHandler(async (req, res) => {
   const user = await User.findById(req.user._id).select('+password +twoFactorSecret +twoFactorLastCounter +twoFactorRecovery');
   if (!user || typeof req.body.password !== 'string' || !(await user.comparePassword(req.body.password))) return res.status(401).json({ message: 'Password verification failed.' });
+  if (process.env.LOGIN_EMAIL_OTP_ENABLED === 'true' && user.role === 'user' && user.isVerified !== true) return res.status(403).json({ message: 'Verify your email before switching authentication methods.' });
   if (!user.twoFactorEnabled || !(await consumeFactor(user, req.body.otp))) return res.status(400).json({ message: 'Valid second factor required.' });
   const result = await User.updateOne({ _id: user._id, twoFactorEnabled: true, twoFactorSecret: user.twoFactorSecret }, { $inc: { sessionVersion: 1 }, $set: { twoFactorEnabled: false, twoFactorLastCounter: -1, twoFactorRecovery: [] }, $unset: { twoFactorSecret: '', twoFactorPending: '', twoFactorPendingUntil: '' } });
   if (!result.modifiedCount) return res.status(409).json({ message: 'Security settings changed. Please retry.' });
