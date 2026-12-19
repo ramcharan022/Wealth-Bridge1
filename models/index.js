@@ -136,6 +136,7 @@ const applicationSchema = new Schema({
     terms: { type: Schema.Types.Mixed },
     termsDigest: String,
     verifiedAt: Date,
+    verifiedEmail: String,
     declinedAt: Date,
     otpDigest: { type: String, select: false },
     otpExpiresAt: Date,
