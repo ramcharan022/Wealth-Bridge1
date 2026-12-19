@@ -65,7 +65,7 @@ test('admin APIs reject unauthenticated requests', async () => {
 
 test('a normal user cannot access admin APIs', async () => {
   User.findById = () => ({
-    select: async () => ({ _id: 'user-id', name: 'Test User', email: 'person@gmail.com', role: 'user', status: 'active' })
+    select: async () => ({ _id: 'user-id', name: 'Test User', email: 'person@gmail.com', role: 'user', status: 'active', isVerified: true })
   });
   const response = await request('/api/admin/stats', makeToken('user-id'));
   assert.equal(response.status, 403);
@@ -89,7 +89,7 @@ test('public registration rejects admin account creation and non-Gmail user emai
 
 test('user application lookup is scoped to the authenticated owner', async () => {
   User.findById = () => ({
-    select: async () => ({ _id: 'user-id', name: 'Test User', email: 'person@gmail.com', role: 'user', status: 'active' })
+    select: async () => ({ _id: 'user-id', name: 'Test User', email: 'person@gmail.com', role: 'user', status: 'active', isVerified: true })
   });
   let filter;
   Application.findOne = (query) => {
@@ -106,7 +106,7 @@ test('user application lookup is scoped to the authenticated owner', async () =>
 
 test('document uploads reject spoofed MIME types and clean up rejected files', async () => {
   User.findById = () => ({
-    select: async () => ({ _id: 'user-id', name: 'Test User', email: 'person@gmail.com', role: 'user', status: 'active' })
+    select: async () => ({ _id: 'user-id', name: 'Test User', email: 'person@gmail.com', role: 'user', status: 'active', isVerified: true })
   });
   const uploadDirectory = path.resolve(__dirname, '..', 'uploads', 'applications');
   const beforeFiles = (await fs.readdir(uploadDirectory)).sort();
@@ -170,7 +170,7 @@ test('valid application status updates record history and notify the applicant',
 });
 
 test('browser login sets HTTP-only cookie without exposing JWT and logout revokes it', async () => {
-  const user = { id: 'cookie-user', _id: 'cookie-user', name: 'Cookie User', email: 'cookie@gmail.com', role: 'user', status: 'active', comparePassword: async () => true };
+  const user = { id: 'cookie-user', _id: 'cookie-user', name: 'Cookie User', email: 'cookie@gmail.com', role: 'user', status: 'active', isVerified: true, comparePassword: async () => true };
   User.findOne = () => ({ select: async () => user });
   User.findById = () => ({ select: async () => user });
   const headers = { 'X-WealthBridge-Request': '1', Origin: 'http://localhost:5173' };
@@ -206,7 +206,7 @@ test('browser login without request verification header is rejected', async () =
 test('2FA login requires a valid unused second factor before issuing a session', async () => {
   const { generateSecret, encryptSecret, codeAt } = require('../utils/totp');
   const secret = generateSecret();
-  const user = { id: 'factor-user', _id: 'factor-user', name: 'Factor User', email: 'factor@gmail.com', role: 'user', status: 'active', twoFactorEnabled: true, twoFactorSecret: encryptSecret(secret), twoFactorLastCounter: -1, comparePassword: async () => true };
+  const user = { id: 'factor-user', _id: 'factor-user', name: 'Factor User', email: 'factor@gmail.com', role: 'user', status: 'active', isVerified: true, twoFactorEnabled: true, twoFactorSecret: encryptSecret(secret), twoFactorLastCounter: -1, comparePassword: async () => true };
   User.findOne = () => ({ select: async () => user });
   const originalUpdate = User.updateOne;
   User.updateOne = async (filter, update) => {
@@ -256,7 +256,7 @@ test('verification cannot be requested before bank review', async () => {
 });
 
 test('OTP confirmation is scoped to owner, pending request, terms and expiry', async () => {
-  User.findById = () => ({ select: async () => ({ _id: 'user-id', role: 'user', status: 'active', email: 'person@gmail.com' }) });
+  User.findById = () => ({ select: async () => ({ _id: 'user-id', role: 'user', status: 'active', isVerified: true, email: 'person@gmail.com' }) });
   const originalFind = Application.findOneAndUpdate;
   const originalUpdate = Application.updateOne;
   const id = '507f1f77bcf86cd799439011';
@@ -287,7 +287,7 @@ test('OTP confirmation is scoped to owner, pending request, terms and expiry', a
 });
 
 test('OTP send enforces cooldown and cleans up failed delivery', async () => {
-  User.findById = () => ({ select: async () => ({ _id: 'user-id', role: 'user', status: 'active', email: 'person@gmail.com' }) });
+  User.findById = () => ({ select: async () => ({ _id: 'user-id', role: 'user', status: 'active', isVerified: true, email: 'person@gmail.com' }) });
   const originalFind = Application.findOneAndUpdate;
   const originalUpdate = Application.updateOne;
   const otp = require('../utils/applicationOtp');
@@ -320,7 +320,7 @@ test('OTP send enforces cooldown and cleans up failed delivery', async () => {
 });
 
 test('OTP confirmation rejects malformed codes before database mutation', async () => {
-  User.findById = () => ({ select: async () => ({ _id: 'user-id', role: 'user', status: 'active' }) });
+  User.findById = () => ({ select: async () => ({ _id: 'user-id', role: 'user', status: 'active', isVerified: true }) });
   const originalFind = Application.findOneAndUpdate;
   try {
     Application.findOneAndUpdate = async () => { assert.fail('Malformed code must not reach database'); };
@@ -329,4 +329,51 @@ test('OTP confirmation rejects malformed codes before database mutation', async 
     });
     assert.equal(response.status, 400);
   } finally { Application.findOneAndUpdate = originalFind; }
+});
+
+test('unverified users cannot bypass email verification through protected APIs', async () => {
+  const previous = User.findById;
+  User.findById = () => ({ select: async () => ({ _id: 'unverified-user', role: 'user', status: 'active', email: 'unverified@gmail.com', isVerified: false }) });
+  const token = makeToken('unverified-user');
+  try {
+    for (const path of ['/api/applications', '/api/notifications', '/api/auth/2fa/status']) {
+      const response = await request(path, token);
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).code, 'EMAIL_VERIFICATION_REQUIRED');
+    }
+    const me = await request('/api/auth/me', token);
+    assert.equal(me.status, 200);
+    assert.equal((await me.json()).user.isVerified, false);
+    const malformed = await request('/api/auth/email-verification/confirm', token, { method: 'POST', body: JSON.stringify({ code: 'bad' }) });
+    assert.equal(malformed.status, 400);
+  } finally { User.findById = previous; }
+});
+
+test('account OTP confirmation binds digest to owner and email and consumes code once', async () => {
+  const previousFind = User.findById;
+  const previousUpdate = User.updateOne;
+  const user = { _id: 'email-user', role: 'user', status: 'active', email: 'email@gmail.com', isVerified: false };
+  const otp = require('../utils/applicationOtp');
+  const expected = otp.digest('account:' + user._id, user.email, '123456');
+  let consumed = false;
+  User.findById = () => ({ select: async () => user });
+  User.updateOne = async (filter, update) => {
+    assert.equal(filter._id, user._id);
+    assert.equal(filter.email, user.email);
+    assert.equal(filter.isVerified.$ne, true);
+    assert.equal(filter.emailVerificationAttempts.$lt, 5);
+    assert.ok(filter.emailVerificationExpiresAt.$gt instanceof Date);
+    if (filter.emailVerificationDigest !== expected || consumed) return { modifiedCount: 0 };
+    assert.equal(update.$set.isVerified, true);
+    assert.equal(update.$unset.emailVerificationDigest, '');
+    consumed = true;
+    user.isVerified = true;
+    return { modifiedCount: 1 };
+  };
+  const confirm = code => request('/api/auth/email-verification/confirm', makeToken(user._id), { method: 'POST', body: JSON.stringify({ code }) });
+  try {
+    assert.equal((await confirm('000000')).status, 400);
+    assert.equal((await confirm('123456')).status, 200);
+    assert.equal((await confirm('123456')).status, 400);
+  } finally { User.findById = previousFind; User.updateOne = previousUpdate; }
 });
