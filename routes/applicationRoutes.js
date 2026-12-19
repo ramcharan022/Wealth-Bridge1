@@ -238,7 +238,11 @@ router.post('/:id/verification/send', requireAuth, validConsentRequest, asyncHan
   if (!application) return res.status(409).json({ success: false, message: 'Request unavailable, send or attempt limit reached, or resend cooldown active. Ask the administrator for a fresh request if the limit is reached.' });
   try {
     await applicationOtp.deliver(req.user.email, challenge.code);
-  } catch (_error) {
+  } catch (error) {
+    // Log only safe diagnostic fields, never SMTP credentials, recipient or OTP.
+    const code = typeof error?.code === 'string' && /^[A-Z0-9_]+$/.test(error.code) ? error.code : 'UNKNOWN';
+    const responseCode = Number.isInteger(error?.responseCode) ? error.responseCode : null;
+    console.error('Application OTP delivery failed', { code, responseCode });
     await Application.updateOne({ ...consentFilter(req), 'consent.otpDigest': challenge.digest },
       { $unset: { 'consent.otpDigest': '', 'consent.otpExpiresAt': '', 'consent.otpEmail': '' }, $inc: { __v: 1 }, $push: { consentHistory: consentEvent(req, 'otp-delivery-failed') } });
     return res.status(503).json({ success: false, message: 'Email delivery unavailable. Try again later.' });
