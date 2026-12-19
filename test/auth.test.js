@@ -445,3 +445,78 @@ test('account OTP confirmation rejects expired or exhausted codes without verify
     assert.equal(user.isVerified, false);
   } finally { User.findById = previousFind; User.updateOne = previousUpdate; }
 });
+
+test('concurrent admin status updates return conflict and notify only for the winning save', async () => {
+  const previous = [User.findById, Application.findById, ActivityLog.create, Notification.create];
+  User.findById = () => ({ select: async () => ({ _id: 'admin-id', role: 'admin', status: 'active' }) });
+  let saved = false, notifications = 0, audits = 0;
+  Application.findById = async () => ({
+    _id: 'application-id', applicant: 'user-id', status: 'Submitted', history: [],
+    save: async () => {
+      if (saved) { const error = new Error('Stale version'); error.name = 'VersionError'; throw error; }
+      saved = true;
+    }
+  });
+  ActivityLog.create = async () => { audits++; return {}; };
+  Notification.create = async value => { notifications++; return { ...value, _id: 'notification-id', createdAt: new Date() }; };
+  const change = () => request('/api/admin/applications/application-id/status', makeToken('admin-id'), {
+    method: 'PATCH', body: JSON.stringify({ status: 'Documents Under Review' })
+  });
+  try {
+    const responses = await Promise.all([change(), change()]);
+    assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+    assert.equal(notifications, 1);
+    assert.equal(audits, 1);
+  } finally { [User.findById, Application.findById, ActivityLog.create, Notification.create] = previous; }
+});
+
+test('duplicate pending verification is rejected and explicit reissue replaces old request', async () => {
+  const previous = [User.findById, Application.findById, ActivityLog.create, Notification.create];
+  User.findById = () => ({ select: async () => ({ _id: 'admin-id', role: 'admin', status: 'active' }) });
+  const oldRequest = '12345678-1234-1234-1234-123456789abc';
+  let saves = 0;
+  const application = {
+    _id: 'application-id', applicant: 'user-id', category: 'loan', amount: 10000, status: 'Bank Review',
+    documents: [{ status: 'Verified' }], product: { _id: 'product-id', type: 'Personal', interestRate: 10 },
+    consent: { state: 'Pending', requestId: oldRequest, otpDigest: 'old-digest', otpAttempts: 3, otpSends: 4 },
+    consentHistory: [], save: async () => { saves++; }
+  };
+  Application.findById = () => ({ populate: async () => application });
+  ActivityLog.create = async () => ({});
+  Notification.create = async value => ({ ...value, _id: 'notification-id', createdAt: new Date() });
+  const issue = reissue => request('/api/admin/applications/application-id/verification', makeToken('admin-id'), {
+    method: 'POST', body: JSON.stringify({ reissue })
+  });
+  try {
+    assert.equal((await issue(false)).status, 409);
+    assert.equal(saves, 0);
+    assert.equal((await issue(true)).status, 200);
+    assert.equal(saves, 1);
+    assert.notEqual(application.consent.requestId, oldRequest);
+    assert.equal(application.consent.otpDigest, undefined);
+    assert.equal(application.consent.otpAttempts, 0);
+    assert.equal(application.consent.otpSends, 0);
+    assert.equal(application.consentHistory[0].action, 'superseded');
+    assert.equal(application.consentHistory[0].requestId, oldRequest);
+  } finally { [User.findById, Application.findById, ActivityLog.create, Notification.create] = previous; }
+});
+
+test('saved admin status remains successful when notification delivery fails', async () => {
+  const previous = [User.findById, Application.findById, ActivityLog.create, Notification.create];
+  User.findById = () => ({ select: async () => ({ _id: 'admin-id', role: 'admin', status: 'active' }) });
+  let saved = false;
+  Application.findById = async () => ({
+    _id: 'application-id', applicant: 'user-id', status: 'Submitted', history: [],
+    save: async () => { saved = true; }
+  });
+  ActivityLog.create = async () => ({});
+  Notification.create = async () => { throw new Error('Simulated notification failure'); };
+  try {
+    const response = await request('/api/admin/applications/application-id/status', makeToken('admin-id'), {
+      method: 'PATCH', body: JSON.stringify({ status: 'Documents Under Review' })
+    });
+    assert.equal(response.status, 200);
+    assert.equal(saved, true);
+    assert.equal((await response.json()).data.status, 'Documents Under Review');
+  } finally { [User.findById, Application.findById, ActivityLog.create, Notification.create] = previous; }
+});
