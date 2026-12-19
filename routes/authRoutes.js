@@ -108,6 +108,7 @@ router.post('/login', [
   body('email').trim().isEmail().custom((email) => emailRule.test(email)),
   body('password').isString().notEmpty(),
   body('otp').optional().isString().isLength({ max: 24 }),
+  body('emailOtp').optional().isBoolean(),
   validateRequest
 ], asyncHandler(async (req, res) => {
   const email = req.body.email.trim().toLowerCase();
@@ -123,7 +124,7 @@ router.post('/login', [
     return res.status(403).json({ success: false, message: 'This account email does not match its account type.' });
   }
   // Staged rollout: enable only after the browser verification screen is ready.
-  if (process.env.LOGIN_EMAIL_OTP_ENABLED === 'true' && user.role === 'user' &&
+  if (req.body.emailOtp === true && process.env.LOGIN_EMAIL_OTP_ENABLED === 'true' && user.role === 'user' &&
       user.isVerified === true && !user.twoFactorEnabled) {
     const result = await loginOtp.send(user);
     if (result.status !== 200) return res.status(result.status).json({ success: false, message: result.message });
