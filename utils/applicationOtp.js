@@ -31,7 +31,11 @@ async function deliver(email, code, purpose = 'application') {
       signal: AbortSignal.timeout(10000)
     });
     if (!response.ok) {
-      console.warn('Brevo verification delivery failed: HTTP ' + response.status);
+      const body = await response.json().catch(() => ({}));
+      const providerCode = typeof body.code === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(body.code) ? body.code : 'unknown';
+      const detail = typeof body.message === 'string' ? body.message.toLowerCase() : '';
+      const reason = /ip address|ip not|unauthorized ip/.test(detail) ? 'ip restriction' : /permission|scope|access rights/.test(detail) ? 'key permissions' : /sender|domain/.test(detail) ? 'sender configuration' : /activat|suspend|account|transactional/.test(detail) ? 'account or transactional activation' : 'unspecified';
+      console.warn('Brevo verification delivery failed: HTTP ' + response.status + '; code=' + providerCode + '; reason=' + reason);
       throw new Error('Verification email delivery failed.');
     }
     return;
