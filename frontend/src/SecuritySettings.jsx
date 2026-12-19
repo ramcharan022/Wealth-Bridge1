@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api.js';
 
@@ -42,7 +43,7 @@ export default function SecuritySettings() {
         <p>{enabled === null ? t('loadingStatus') : enabled ? t('enabled') : t('disabled')}</p>
         {codes.length > 0 ? <><p>{t('saveRecovery')}</p><pre style={{whiteSpace:'pre-wrap'}}>{codes.join('\n')}</pre></> : enabled !== null && <form className="form-stack" onSubmit={submit}>
           {!setup && <label>{t('currentPassword')}<input type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label>}
-          {setup && <><p>{t('setupHelp')}</p><code style={{overflowWrap:'anywhere'}}>{setup.secret}</code></>}
+          {setup && <><p>Open Google Authenticator, tap +, then Scan a QR code.</p>{setup.uri && <div style={{background:'#fff',padding:12,alignSelf:'center',width:'fit-content',maxWidth:'100%'}}><QRCodeSVG value={setup.uri} size={240} level="M" marginSize={4} title="WealthBridge authenticator setup QR code" style={{maxWidth:'100%',height:'auto'}} /></div>}<details><summary>Enter setup key manually instead</summary><p>{t('setupHelp')}</p><code style={{overflowWrap:'anywhere'}}>{setup.secret}</code></details></>}
           {(setup || enabled) && <label>{enabled ? t('factorCode') : t('sixDigit')}<input required autoComplete="one-time-code" maxLength={enabled ? 24 : 6} value={otp} onChange={e => setOtp(e.target.value)} /></label>}
           <button className="button button-primary" disabled={busy}>{busy ? t('wait') : enabled ? t('disable2fa') : setup ? t('enable2fa') : t('setup2fa')}</button>
           {setup && <button type="button" className="button button-outline" onClick={() => {setSetup(null);setOtp('');}}>{t('restartSetup')}</button>}
