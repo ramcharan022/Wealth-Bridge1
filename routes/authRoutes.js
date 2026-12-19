@@ -12,6 +12,7 @@ const { revoke, digest } = require('../utils/revokedSessions');
 const { readCookie, setSession, clearSession, csrfGuard } = require('../utils/sessionCookie');
 const { generateSecret, encodeBase32, encryptSecret, decryptSecret, verifyCode } = require('../utils/totp');
 const { recoveryCodes, hashRecovery, consumeFactor } = require('../utils/twoFactor');
+const loginOtp = require('../utils/loginOtp');
 const router = express.Router();
 // Require verification for browser authentication requests; preserve non-browser API clients.
 router.use((req, res, next) => req.get('Origin') ? csrfGuard(req, res, next) : next());
@@ -121,6 +122,14 @@ router.post('/login', [
       (user.role === 'user' && !/@gmail\.com$/i.test(email))) {
     return res.status(403).json({ success: false, message: 'This account email does not match its account type.' });
   }
+  // Staged rollout: enable only after the browser verification screen is ready.
+  if (process.env.LOGIN_EMAIL_OTP_ENABLED === 'true' && user.role === 'user' &&
+      user.isVerified === true && !user.twoFactorEnabled) {
+    const result = await loginOtp.send(user);
+    if (result.status !== 200) return res.status(result.status).json({ success: false, message: result.message });
+    return res.json({ success: false, requiresEmailOtp: true, challenge: result.challenge,
+      expiresIn: result.expiresIn, resendAfter: result.resendAfter });
+  }
   if (user.twoFactorEnabled) {
     if (!req.body.otp) return res.json({ success: false, requiresTwoFactor: true });
     if (!(await consumeFactor(user, req.body.otp))) return res.status(401).json({ success: false, message: 'Invalid or already used verification code.' });
@@ -131,6 +140,52 @@ router.post('/login', [
   const token = issueToken(user);
   if (req.get('X-WealthBridge-Request') === '1') setSession(res, token);
   return res.json({ success: true, ...(req.get('X-WealthBridge-Request') === '1' ? {} : { token }), user: publicUser(user) });
+}));
+
+router.post('/login/verify-otp', [
+  body('email').trim().isEmail().custom(email => publicUserEmailRule.test(email)),
+  body('challenge').isString().matches(/^[a-f0-9]{64}$/),
+  body('code').isString().matches(/^\d{6}$/),
+  validateRequest
+], asyncHandler(async (req, res) => {
+  if (process.env.LOGIN_EMAIL_OTP_ENABLED !== 'true') return res.status(403).json({ message: 'Email login verification is not enabled.' });
+  const email = req.body.email.trim().toLowerCase();
+  const user = await User.findOne({ email, role: 'user', status: 'active', isVerified: true, twoFactorEnabled: { $ne: true } });
+  const invalid = () => res.status(401).json({ success: false, message: 'Invalid or expired login code. Request a new code if necessary.' });
+  if (!user) return invalid();
+  const version = user.sessionVersion ?? 0;
+  const filter = { _id: user._id, email, role: 'user', status: 'active', isVerified: true,
+    twoFactorEnabled: { $ne: true }, sessionVersion: version, loginOtpSessionVersion: version,
+    loginOtpChallenge: req.body.challenge, loginOtpExpiresAt: { $gt: new Date() },
+    loginOtpAttempts: { $lt: 5 } };
+  const protectedCode = loginOtp.digest(user, req.body.challenge, req.body.code);
+  const consumed = await User.findOneAndUpdate({ ...filter, loginOtpDigest: protectedCode },
+    { $unset: { loginOtpChallenge: '', loginOtpDigest: '', loginOtpExpiresAt: '', loginOtpSessionVersion: '' } },
+    { new: true });
+  if (!consumed) {
+    await User.updateOne({ ...filter, loginOtpDigest: { $exists: true, $ne: protectedCode } },
+      { $inc: { loginOtpAttempts: 1 } });
+    return invalid();
+  }
+  const token = issueToken(consumed);
+  if (req.get('X-WealthBridge-Request') === '1') setSession(res, token);
+  return res.json({ success: true, ...(req.get('X-WealthBridge-Request') === '1' ? {} : { token }), user: publicUser(consumed) });
+}));
+
+// Resend requires the password again; the same account-wide cooldown applies.
+router.post('/login/resend-otp', [
+  body('email').trim().isEmail().custom(email => publicUserEmailRule.test(email)),
+  body('password').isString().isLength({ min: 1, max: 128 }),
+  validateRequest
+], asyncHandler(async (req, res) => {
+  if (process.env.LOGIN_EMAIL_OTP_ENABLED !== 'true') return res.status(403).json({ message: 'Email login verification is not enabled.' });
+  const user = await User.findOne({ email: req.body.email.trim().toLowerCase(), role: 'user',
+    status: 'active', isVerified: true, twoFactorEnabled: { $ne: true } }).select('+password');
+  if (!user || !(await user.comparePassword(req.body.password))) return res.status(401).json({ message: 'Email or password is incorrect.' });
+  const result = await loginOtp.send(user);
+  if (result.status !== 200) return res.status(result.status).json({ success: false, message: result.message });
+  return res.json({ success: false, requiresEmailOtp: true, challenge: result.challenge,
+    expiresIn: result.expiresIn, resendAfter: result.resendAfter });
 }));
 
 router.post('/logout', csrfGuard, asyncHandler(async (req, res) => {
