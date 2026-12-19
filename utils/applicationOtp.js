@@ -14,7 +14,7 @@ function generate(applicationId, requestId) {
   return { code, digest: digest(applicationId, requestId, code) };
 }
 
-async function deliver(email, code) {
+async function deliver(email, code, purpose = 'application') {
   if (process.env.EMAIL_ENABLED !== 'true' ||
       !['SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM'].every(key => process.env[key])) {
     throw new Error('Application verification email is not configured.');
@@ -27,8 +27,8 @@ async function deliver(email, code) {
   });
   await transport.sendMail({
     from: process.env.SMTP_FROM, to: email,
-    subject: 'WealthBridge application confirmation code',
-    text: 'Your application confirmation code is ' + code + '. It expires in five minutes. Only enter it in WealthBridge if you agree to the application terms. Never share this code with an administrator or anyone else.'
+    subject: purpose === 'account' ? 'WealthBridge email verification code' : 'WealthBridge application confirmation code',
+    text: purpose === 'account' ? 'Your account email verification code is ' + code + '. It expires in five minutes. Never share this code.' : 'Your application confirmation code is ' + code + '. It expires in five minutes. Only enter it in WealthBridge if you agree to the application terms. Never share this code with an administrator or anyone else.'
   });
 }
 
