@@ -1,4 +1,4 @@
-const { after, before, test } = require('node:test');
+const { after, before, beforeEach, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -6,7 +6,7 @@ const jwt = require('jsonwebtoken');
 
 process.env.EMAIL_ENABLED = 'false';
 process.env.JWT_SECRET = 'unit-test-secret-that-is-long-enough-for-jwt-signing';
-const { app } = require('../server');
+const { app, authRateLimiter } = require('../server');
 const { ActivityLog, Application, Notification, User } = require('../models');
 
 const RevokedSession = require('mongoose').model('RevokedSession');
@@ -44,6 +44,11 @@ before(async () => {
   server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+beforeEach(async () => {
+  await authRateLimiter.resetKey('::ffff:127.0.0.1');
+  await authRateLimiter.resetKey('127.0.0.1');
 });
 
 after(async () => {
