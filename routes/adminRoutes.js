@@ -23,6 +23,24 @@ const transitions = {
   Rejected: [],
   Disbursed: []
 };
+const snapshotTerms = (application, product) => {
+  const terms = {
+    category: application.category,
+    productId: String(product._id),
+    productType: product.type,
+    amount: application.amount,
+    interestRate: product.interestRate ?? null,
+    tenureMonths: product.tenureMonths ?? null,
+    processingFee: product.processingFee ?? null,
+    premiumBase: product.premiumBase ?? null,
+    coverageAmount: product.coverageAmount ?? null,
+    lockInYears: product.lockInYears ?? null,
+    riskLevel: product.riskLevel ?? null,
+    waitingPeriodMonths: product.waitingPeriodMonths ?? null
+  };
+  return terms;
+};
+const termsDigest = terms => crypto.createHash('sha256').update(JSON.stringify(terms)).digest('hex');
 const documentsVerified = (application) => application.documents.length > 0 &&
   application.documents.every(document => document.status === 'Verified');
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -275,27 +293,14 @@ router.post('/applications/:id/verification', asyncHandler(async (req, res) => {
   }
   const product = application.product;
   if (!product) return res.status(409).json({ success: false, message: 'A valid financial product is required.' });
-  const terms = {
-    category: application.category,
-    productId: String(product._id),
-    productType: product.type,
-    amount: application.amount,
-    interestRate: product.interestRate ?? null,
-    tenureMonths: product.tenureMonths ?? null,
-    processingFee: product.processingFee ?? null,
-    premiumBase: product.premiumBase ?? null,
-    coverageAmount: product.coverageAmount ?? null,
-    lockInYears: product.lockInYears ?? null,
-    riskLevel: product.riskLevel ?? null,
-    waitingPeriodMonths: product.waitingPeriodMonths ?? null
-  };
+  const terms = snapshotTerms(application, product);
   application.consent = {
     state: 'Pending',
     requestId: crypto.randomUUID(),
     requestedAt: new Date(),
     requestedBy: req.user._id,
     terms,
-    termsDigest: crypto.createHash('sha256').update(JSON.stringify(terms)).digest('hex')
+    termsDigest: termsDigest(terms)
   };
   await application.save();
   await Promise.allSettled([
@@ -320,6 +325,16 @@ router.patch('/applications/:id/status', asyncHandler(async (req, res) => {
   }
   if (status === 'Approved' && (!documentsVerified(application) || application.consent?.state !== 'Verified')) {
     return res.status(409).json({ success: false, message: 'Verified documents and user consent are required before approval.' });
+  }
+  if (status === 'Approved') {
+    const Product = productModels[application.category];
+    const product = await Product.findOne({ _id: application.product, active: { $ne: false } });
+    if (!product || termsDigest(snapshotTerms(application, product)) !== application.consent.termsDigest ||
+        termsDigest(application.consent.terms) !== application.consent.termsDigest) {
+      application.consent = { state: 'Not Requested' };
+      await application.save();
+      return res.status(409).json({ success: false, message: 'Financial terms changed. Request fresh user consent.' });
+    }
   }
   const previousStatus = application.status;
   application.status = status;
