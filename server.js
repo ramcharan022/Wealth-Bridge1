@@ -41,13 +41,14 @@ app.use('/api', rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false
 }));
-app.use('/api/auth', rateLimit({
+const authRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 20,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { success: false, message: 'Too many authentication attempts. Try again later.' }
-}));
+});
+app.use('/api/auth', authRateLimiter);
 
 const io = new Server(httpServer, {
   cors: { origin: allowedOrigins, methods: ['GET', 'POST'] }
@@ -174,4 +175,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, httpServer, io, startServer };
+module.exports = { app, httpServer, io, startServer , authRateLimiter };
